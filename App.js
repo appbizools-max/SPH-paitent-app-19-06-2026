@@ -65,6 +65,9 @@ import HelpSupport from './src/screens/HelpSupport';
 import TermsConditions from './src/screens/TermsConditions';
 import BranchesList from './src/screens/BranchesList';
 import SelectBranch from './src/screens/SelectBranch';
+import SelectDoctor from './src/screens/SelectDoctor';
+import SelectDateTime from './src/screens/SelectDateTime';
+import BookingSummary from './src/screens/BookingSummary';
 import AuthChoice from './src/screens/AuthChoice';
 import PaymentHistory from './src/screens/PaymentHistory';
 import WalletDetails from './src/screens/WalletDetails';
@@ -175,6 +178,9 @@ const Navigation = () => {
           <Stack.Screen name="TermsConditions" component={TermsConditions} />
           <Stack.Screen name="BranchesList" component={BranchesList} />
           <Stack.Screen name="SelectBranch" component={SelectBranch} />
+          <Stack.Screen name="SelectDoctor" component={SelectDoctor} />
+          <Stack.Screen name="SelectDateTime" component={SelectDateTime} />
+          <Stack.Screen name="BookingSummary" component={BookingSummary} />
           <Stack.Screen name="PaymentHistory" component={PaymentHistory} />
           <Stack.Screen name="WalletDetails" component={WalletDetails} />
           <Stack.Screen name="MedicineFormView" component={MedicineFormView} />

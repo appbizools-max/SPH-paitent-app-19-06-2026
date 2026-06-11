@@ -8,9 +8,10 @@ import { db } from '../firebase';
 import { collection, addDoc, serverTimestamp, doc, getDoc, updateDoc, increment } from 'firebase/firestore';
 import { Calendar, Clock, MapPin, User, CreditCard } from 'lucide-react-native';
 import RazorpayCheckout from 'react-native-razorpay';
+import { generateRegistrationId } from '../utils/idGenerator';
 
 const BookingSummary = ({ navigation, route }) => {
-  const { branch, doctor, date, slot } = route.params;
+  const { branch = {}, doctor = {}, date = '', slot = '' } = route.params || {};
   const { user, userData } = useAuth();
   const [symptoms, setSymptoms] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -61,6 +62,7 @@ const BookingSummary = ({ navigation, route }) => {
         paymentRequested: false, // Reception has not yet requested the fee
         requestedAmount: 0,
         paymentId: '',
+        registrationId: await generateRegistrationId(branch.name),
         bookedAt: serverTimestamp(),
       };
       await addDoc(collection(db, 'appointments'), appointmentData);

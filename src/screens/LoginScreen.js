@@ -115,7 +115,7 @@ const LoginScreen = ({ navigation, route }) => {
       }
       const credential = PhoneAuthProvider.credential(
         verificationId,
-        verificationCode
+        verificationCode.trim()
       );
       const userCredential = await signInWithCredential(auth, credential);
       const user = userCredential.user;

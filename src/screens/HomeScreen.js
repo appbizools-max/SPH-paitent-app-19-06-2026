@@ -362,6 +362,16 @@ const HomeScreen = ({ navigation }) => {
     return (match && match[2].length === 11) ? match[2] : null;
   };
 
+  const [searchText, setSearchText] = useState('');
+  
+  const handleSearchSubmit = () => {
+    if (searchText.trim()) {
+      navigation.navigate('DoctorsTab', { initialSearch: searchText.trim() });
+    } else {
+      navigation.navigate('DoctorsTab');
+    }
+  };
+
   // Fetch videos
   useEffect(() => {
     const q = query(collection(db, 'videos'), orderBy('createdAt', 'desc'));
@@ -713,8 +723,12 @@ const HomeScreen = ({ navigation }) => {
               placeholder="Search doctors, specialties, hospitals..."
               style={styles.searchInput}
               placeholderTextColor="#94a3b8"
+              value={searchText}
+              onChangeText={setSearchText}
+              onSubmitEditing={handleSearchSubmit}
+              returnKeyType="search"
             />
-            <TouchableOpacity style={styles.searchBtn}>
+            <TouchableOpacity style={styles.searchBtn} onPress={handleSearchSubmit}>
               <Search size={22} color="#10b981" />
             </TouchableOpacity>
           </Surface>
@@ -934,18 +948,18 @@ const HomeScreen = ({ navigation }) => {
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.9} onPress={() => navigation.navigate('BranchesList')}>
             <HospitalCard
-              name="SPH Dilsukhnagar Branch"
+              name="SPH Dilshuknagar Branch"
               specialty="Spiritual Homeopathy"
-              location="Dilsukhnagar, Hyderabad"
+              location="Dilshuknagar, Hyderabad"
               timings="Open • Closes 8:00 PM"
               image="https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=300&q=80"
             />
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.9} onPress={() => navigation.navigate('BranchesList')}>
             <HospitalCard
-              name="SPH Chandanagar Branch"
+              name="SPH Chandnagar Branch"
               specialty="Spiritual Homeopathy"
-              location="Chandanagar, Hyderabad"
+              location="Chandnagar, Hyderabad"
               timings="Open • Closes 8:00 PM"
               image="https://images.unsplash.com/photo-1512678080530-7760d81faba6?auto=format&fit=crop&w=300&q=80"
             />

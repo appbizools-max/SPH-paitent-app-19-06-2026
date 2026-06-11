@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../constants/theme';
 import { db, auth } from '../firebase';
 import { collection, getDocs, query, where, addDoc, serverTimestamp, deleteDoc, doc } from 'firebase/firestore';
+import { generateRegistrationId } from '../utils/idGenerator';
 import {
   User, Phone, Mail, Megaphone, BookOpen,
   Calendar as CalendarIcon, MapPin, Search,
@@ -21,11 +22,11 @@ const DOCTOR_SCHEDULES = {
     name: 'Dr. Prashanth K Vaidya',
     specialty: 'Homeopathic Physician',
     image: 'https://images.unsplash.com/photo-1612349317150-e413f6a5b16d?auto=format&fit=crop&q=80&w=300',
-    branches: ['KPHB', 'CHNR', 'Nallagandla'],
+    branches: ['KPHB', 'Chandnagar', 'Nallagandla'],
     timings: [
       { branch: 'KPHB', dayOfWeek: [1, 3, 5, 6], intervals: [['12:30', '14:00'], ['17:00', '19:00']] }, // Mon, Wed, Fri, Sat
-      { branch: 'CHNR', dayOfWeek: [1, 3, 5, 6], intervals: [['10:00', '12:00'], ['20:00', '22:30']] }, // Mon, Wed, Fri, Sat
-      { branch: 'CHNR', dayOfWeek: [0], intervals: [['11:00', '13:00']] }, // Sun
+      { branch: 'Chandnagar', dayOfWeek: [1, 3, 5, 6], intervals: [['10:00', '12:00'], ['20:00', '22:30']] }, // Mon, Wed, Fri, Sat
+      { branch: 'Chandnagar', dayOfWeek: [0], intervals: [['11:00', '13:00']] }, // Sun
       { branch: 'Nallagandla', dayOfWeek: [4], intervals: [['11:00', '14:00'], ['18:00', '22:00']] }, // Thu
       { branch: 'Nallagandla', dayOfWeek: [0], intervals: [['18:00', '23:00']] } // Sun
     ]
@@ -35,9 +36,9 @@ const DOCTOR_SCHEDULES = {
     name: 'Dr. CH. Rama Krishna',
     specialty: 'Homeopathic Physician',
     image: 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&q=80&w=300',
-    branches: ['DSNR', 'Nallagandla'],
+    branches: ['Dilshuknagar', 'Nallagandla'],
     timings: [
-      { branch: 'DSNR', dayOfWeek: [0, 1, 2, 3, 4], intervals: [['10:00', '14:00'], ['17:00', '20:00']] }, // Sun - Thu
+      { branch: 'Dilshuknagar', dayOfWeek: [0, 1, 2, 3, 4], intervals: [['10:00', '14:00'], ['17:00', '20:00']] }, // Sun - Thu
       { branch: 'Nallagandla', dayOfWeek: [5, 6], intervals: [['10:00', '20:00']] } // Fri, Sat
     ]
   },
@@ -58,40 +59,38 @@ const DOCTOR_SCHEDULES = {
     name: 'Dr. Padma Priya',
     specialty: 'Homeopathic Physician',
     image: 'https://images.unsplash.com/photo-1559839734-2b71f153678e?auto=format&fit=crop&q=80&w=300',
-    branches: ['Nallagandla', 'CHNR'],
+    branches: ['Nallagandla', 'Chandnagar'],
     timings: [
       { branch: 'Nallagandla', dayOfWeek: [2, 3], intervals: [['10:00', '20:00']] }, // Tue, Wed
       { branch: 'Nallagandla', dayOfWeek: [0], intervals: [['10:00', '17:00']] }, // Sun
-      { branch: 'CHNR', dayOfWeek: [1, 5], intervals: [['12:00', '20:00']] }, // Mon, Fri
-      { branch: 'CHNR', dayOfWeek: [0], intervals: [['17:30', '20:00']] }, // Sun
-      { branch: 'CHNR', dayOfWeek: [4], intervals: [['10:00', '20:00']] } // Thu
+      { branch: 'Chandnagar', dayOfWeek: [1, 5], intervals: [['12:00', '20:00']] }, // Mon, Fri
+      { branch: 'Chandnagar', dayOfWeek: [0], intervals: [['17:30', '20:00']] }, // Sun
+      { branch: 'Chandnagar', dayOfWeek: [4], intervals: [['10:00', '20:00']] } // Thu
     ]
   }
 };
 const ALL_BRANCHES = [
   { id: 'KPHB', name: 'KPHB' },
-  { id: 'CHNR', name: 'CHNR' },
+  { id: 'Chandnagar', name: 'Chandnagar' },
   { id: 'Nallagandla', name: 'Nallagandla' },
-  { id: 'DSNR', name: 'DSNR' }
+  { id: 'Dilshuknagar', name: 'Dilshuknagar' }
 ];
 const getBranchDirectionLink = (branchName) => {
   if (!branchName) return 'https://www.google.com/maps';
   const name = branchName.toLowerCase();
   if (name.includes('kphb')) return 'https://www.google.com/maps/search/?api=1&query=Spiritual+Homeopathy+KPHB';
   if (name.includes('nallagandla')) return 'https://www.google.com/maps/search/?api=1&query=Spiritual+Homeopathy+Nallagandla';
-  if (name.includes('dilsukhnagar') || name.includes('dsnr')) return 'https://www.google.com/maps/search/?api=1&query=Spiritual+Homeopathy+Dilsukhnagar';
-  if (name.includes('chandanagar') || name.includes('chnr')) return 'https://www.google.com/maps/search/?api=1&query=Spiritual+Homeopathy+Chandanagar';
+  if (name.includes('dilsukhnagar') || name.includes('dsnr') || name.includes('dilshuknagar')) return 'https://www.google.com/maps/search/?api=1&query=Spiritual+Homeopathy+Dilshuknagar';
+  if (name.includes('chandanagar') || name.includes('chnr') || name.includes('chandnagar')) return 'https://www.google.com/maps/search/?api=1&query=Spiritual+Homeopathy+Chandnagar';
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(branchName)}`;
 };
-
 const BookAppointment = ({ route, navigation }) => {
   const { userData } = useAuth();
-
   // Form State
   const [patientData, setPatientData] = useState({
     fullName: userData?.fullName || '',
     patientName: '',
-    regID: 'RK/DSNR/0001',
+    regID: 'RK/Dilshuknagar/0001',
     phone: userData?.phone || '',
     email: userData?.email || '',
     source: '',
@@ -102,7 +101,6 @@ const BookAppointment = ({ route, navigation }) => {
     doctor: null,
     timeSlot: null
   });
-
   // UI State
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [branches, setBranches] = useState([]);
@@ -249,7 +247,7 @@ const BookAppointment = ({ route, navigation }) => {
     setPatientData({
       fullName: userData?.fullName || '',
       patientName: '',
-      regID: 'RK/DSNR/0001',
+      regID: 'RK/Dilshuknagar/0001',
       phone: '',
       email: '',
       source: '',
@@ -319,7 +317,6 @@ const BookAppointment = ({ route, navigation }) => {
         const snap = await getDocs(q);
 
         const list = [];
-        const matchedHardcodedKeys = new Set();
         const normalizeName = (name) => {
           return name.toLowerCase().replace(/^dr\.\s*/, '').replace(/^dr\s*/, '').replace(/[^a-z0-9]/g, '');
         };
@@ -334,39 +331,44 @@ const BookAppointment = ({ route, navigation }) => {
             return normalizeName(hDoc.name) === normalizeName(docName);
           });
 
+          let doctorData = {};
           if (matchedKey) {
-            matchedHardcodedKeys.add(matchedKey);
-            list.push({
+            doctorData = {
               ...DOCTOR_SCHEDULES[matchedKey],
               id: d.id,
               name: docName || DOCTOR_SCHEDULES[matchedKey].name
-            });
+            };
           } else {
-            const branch = u.branchName || 'Nallagandla';
-            list.push({
+            const doctorBranches = u.branchName ? [u.branchName] : ['KPHB', 'Chandnagar', 'Nallagandla', 'Dilshuknagar'];
+            const timings = doctorBranches.map(brName => ({
+              branch: brName,
+              dayOfWeek: [0, 1, 2, 3, 4, 5, 6],
+              intervals: [['10:00', '14:00'], ['17:00', '20:00']]
+            }));
+            doctorData = {
               id: d.id,
               name: docName,
               specialty: u.specialty || 'Homeopathic Physician',
               image: u.image || 'https://images.unsplash.com/photo-1559839734-2b71f153678e?auto=format&fit=crop&q=80&w=300',
-              branches: [branch],
-              timings: [
-                { branch: branch, dayOfWeek: [0, 1, 2, 3, 4, 5, 6], intervals: [['10:00', '14:00'], ['17:00', '20:00']] }
-              ]
-            });
+              branches: doctorBranches,
+              timings: timings
+            };
           }
-        });
 
-        // Add any hardcoded doctors that were not matched in Firestore to prevent empty dropdown lists
-        Object.keys(DOCTOR_SCHEDULES).forEach(key => {
-          if (!matchedHardcodedKeys.has(key)) {
-            list.push(DOCTOR_SCHEDULES[key]);
+          // If the Firestore document has custom schedules/timings configured, prioritize them!
+          if (u.timings && Array.isArray(u.timings) && u.timings.length > 0) {
+            const customBranches = [...new Set(u.timings.map(t => t.branch))];
+            doctorData.timings = u.timings;
+            doctorData.branches = customBranches;
           }
+
+          list.push(doctorData);
         });
 
         setDoctors(list);
       } catch (error) {
         console.error("Error fetching doctors from database:", error);
-        setDoctors(Object.values(DOCTOR_SCHEDULES));
+        setDoctors([]);
       }
     };
 
@@ -396,28 +398,38 @@ const BookAppointment = ({ route, navigation }) => {
     }
   }, [patientData.doctor, patientData.branch, patientData.date]);
 
-  // 3. Dynamic Registration ID Setup
-  useEffect(() => {
-    if (patientData.branch) {
-      const branchCode = patientData.branch.name.substring(0, 4).toUpperCase();
-      setPatientData(prev => ({ ...prev, regID: `RK/${branchCode}/0001` }));
-    }
-  }, [patientData.branch]);
+  // 3. Dynamic Registration ID Setup (Removed dummy effect, will generate on confirm)
 
   const generateSlotsForSelected = (doctor, branchName, date) => {
     if (!doctor || !branchName || !date) return [];
 
     const day = date.getDay();
-    const docSched = DOCTOR_SCHEDULES[doctor.id] || doctor;
+    const docSched = (doctor && doctor.timings) ? doctor : (DOCTOR_SCHEDULES[doctor.id] || doctor);
     if (!docSched) return [];
 
-    // Find matching schedule timing object
-    const dayTimings = docSched.timings.filter(t => t.branch.toUpperCase() === branchName.toUpperCase() && t.dayOfWeek.includes(day));
+    // Find matching schedule timing object supporting both schemas
+    const dayTimings = [];
+    (docSched.timings || []).forEach(t => {
+      if (t.branch.toUpperCase() !== branchName.toUpperCase()) return;
+      if (t.daySchedule) {
+        const ivs = t.daySchedule[day] || t.daySchedule[String(day)] || [];
+        if (ivs.length > 0) {
+          dayTimings.push({ intervals: ivs });
+        }
+      } else if (t.dayOfWeek && t.dayOfWeek.includes(day)) {
+        dayTimings.push({ intervals: t.intervals });
+      }
+    });
+
     if (dayTimings.length === 0) return [];
 
     const slots = [];
     dayTimings.forEach(t => {
-      t.intervals.forEach(([startStr, endStr]) => {
+      t.intervals.forEach(iv => {
+        // Firestore stores as {start,end} objects; legacy data may be [start,end] arrays
+        const startStr = Array.isArray(iv) ? iv[0] : iv.start;
+        const endStr = Array.isArray(iv) ? iv[1] : iv.end;
+        if (!startStr || !endStr) return;
         const [startHour, startMin] = startStr.split(':').map(Number);
         const [endHour, endMin] = endStr.split(':').map(Number);
 
@@ -447,20 +459,31 @@ const BookAppointment = ({ route, navigation }) => {
   const getOtherBranchAvailability = (doctor, selectedBranchName, date) => {
     if (!doctor || !date || !selectedBranchName) return '';
     const day = date.getDay();
-    const docSched = DOCTOR_SCHEDULES[doctor.id] || doctor;
+    const docSched = (doctor && doctor.timings) ? doctor : (DOCTOR_SCHEDULES[doctor.id] || doctor);
     if (!docSched || !docSched.timings) return '';
 
     const weekdayName = date.toLocaleDateString('en-US', { weekday: 'long' });
 
     // Find other branches where the doctor is available on this day
-    const availableOtherBranches = docSched.timings.filter(t => 
-      t.branch.toUpperCase() !== selectedBranchName.toUpperCase() && 
-      t.dayOfWeek.includes(day)
-    );
+    const availableOtherBranches = [];
+    docSched.timings.forEach(t => {
+      if (t.branch.toUpperCase() === selectedBranchName.toUpperCase()) return;
+      if (t.daySchedule) {
+        const ivs = t.daySchedule[day] || t.daySchedule[String(day)] || [];
+        if (ivs.length > 0) {
+          availableOtherBranches.push({ branch: t.branch, intervals: ivs });
+        }
+      } else if (t.dayOfWeek && t.dayOfWeek.includes(day)) {
+        availableOtherBranches.push({ branch: t.branch, intervals: t.intervals });
+      }
+    });
 
     if (availableOtherBranches.length > 0) {
       const branchStrings = availableOtherBranches.map(t => {
-        const intervalsStr = t.intervals.map(([start, end]) => {
+        const intervalsStr = t.intervals.map(iv => {
+          // Handle both {start,end} object and [start,end] array from Firestore
+          const start = Array.isArray(iv) ? iv[0] : iv.start;
+          const end = Array.isArray(iv) ? iv[1] : iv.end;
           const formatTimeStr = (tStr) => {
             const [h, m] = tStr.split(':').map(Number);
             const period = h >= 12 ? 'PM' : 'AM';
@@ -480,12 +503,23 @@ const BookAppointment = ({ route, navigation }) => {
       if (!allWorkDays[t.branch]) {
         allWorkDays[t.branch] = [];
       }
-      t.dayOfWeek.forEach(d => {
-        const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-        if (!allWorkDays[t.branch].includes(days[d])) {
-          allWorkDays[t.branch].push(days[d]);
-        }
-      });
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      if (t.daySchedule) {
+        [0, 1, 2, 3, 4, 5, 6].forEach(d => {
+          const ivs = t.daySchedule[d] || t.daySchedule[String(d)] || [];
+          if (ivs.length > 0) {
+            if (!allWorkDays[t.branch].includes(days[d])) {
+              allWorkDays[t.branch].push(days[d]);
+            }
+          }
+        });
+      } else if (t.dayOfWeek) {
+        t.dayOfWeek.forEach(d => {
+          if (!allWorkDays[t.branch].includes(days[d])) {
+            allWorkDays[t.branch].push(days[d]);
+          }
+        });
+      }
     });
 
     const generalSchedules = Object.keys(allWorkDays).map(brName => {
@@ -523,7 +557,7 @@ const BookAppointment = ({ route, navigation }) => {
       });
 
       const today = new Date();
-      const isSelectedDateToday = 
+      const isSelectedDateToday =
         patientData.date.getDate() === today.getDate() &&
         patientData.date.getMonth() === today.getMonth() &&
         patientData.date.getFullYear() === today.getFullYear();
@@ -581,7 +615,7 @@ const BookAppointment = ({ route, navigation }) => {
 
     // Check if the selected slot is in the past
     const today = new Date();
-    const isSelectedDateToday = 
+    const isSelectedDateToday =
       patientData.date.getDate() === today.getDate() &&
       patientData.date.getMonth() === today.getMonth() &&
       patientData.date.getFullYear() === today.getFullYear();
@@ -653,6 +687,7 @@ const BookAppointment = ({ route, navigation }) => {
         symptoms: patientData.subject, // Ensuring backward parity
         status: 'pending',
         paymentId: '',
+        registrationId: await generateRegistrationId(patientData.branch.name),
         amountPaid: 0,
         createdAt: serverTimestamp(),
         bookedAt: serverTimestamp(), // Ensuring backward parity
@@ -1078,8 +1113,8 @@ const BookAppointment = ({ route, navigation }) => {
                 >
                   <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={true}>
                     {doctors
-                      .filter(doc => 
-                        !patientData.branch || 
+                      .filter(doc =>
+                        !patientData.branch ||
                         doc.branches?.some(b => b.toUpperCase() === patientData.branch.id.toUpperCase())
                       )
                       .map((doc) => (

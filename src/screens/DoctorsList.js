@@ -1,126 +1,181 @@
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, ScrollView, TouchableOpacity, Image, TextInput, Modal, RefreshControl } from 'react-native';
-import { Text, Surface, Avatar, Badge } from 'react-native-paper';
+import { Text, Surface, Avatar, Badge, ActivityIndicator } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS } from '../constants/theme';
 import { db } from '../firebase';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot, collection, query, where, getDocs } from 'firebase/firestore';
 import {
   Search, Sliders, Bell, Star,
   MapPin, Calendar, ChevronDown,
   ShieldCheck, CheckCircle2, X, Award, BookOpen
 } from 'lucide-react-native';
-const DoctorsList = ({ navigation }) => {
+
+const DOCTOR_TEMPLATES = {
+  'drprashanthkvaidya': {
+    image: 'https://images.unsplash.com/photo-1612349317150-e413f6a5b16d?auto=format&fit=crop&q=80&w=300',
+    rating: '4.8',
+    reviews: '320',
+  },
+  'drchramakrishna': {
+    image: 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&q=80&w=300',
+    rating: '4.9',
+    reviews: '410',
+  },
+  'drjobedahparveez': {
+    image: 'https://images.unsplash.com/photo-1594824476967-48c8b964273f?auto=format&fit=crop&q=80&w=300',
+    rating: '4.7',
+    reviews: '285',
+  },
+  'drpadmapriya': {
+    image: 'https://images.unsplash.com/photo-1559839734-2b71f153678e?auto=format&fit=crop&q=80&w=300',
+    rating: '4.6',
+    reviews: '210',
+  }
+};
+
+const getDaysLabel = (daysArray) => {
+  if (!daysArray || daysArray.length === 0) return '';
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  // Sort naturally so Sunday comes first (0 = Sun, 1 = Mon...)
+  const sorted = [...daysArray].sort((a, b) => a - b);
+  return sorted.map(d => dayNames[d]).join(', ');
+};
+
+const formatTimeStr = (tStr) => {
+  if (!tStr) return '';
+  const [h, m] = tStr.split(':').map(Number);
+  const period = h >= 12 ? 'PM' : 'AM';
+  const displayH = h > 12 ? h - 12 : (h === 0 ? 12 : h);
+  return `${displayH.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')} ${period}`;
+};
+
+const formatIntervals = (intervals) => {
+  if (!intervals || intervals.length === 0) return '';
+  // Firestore stores as {start, end} objects; legacy data may be [start, end] arrays
+  return intervals.map(iv => {
+    const start = Array.isArray(iv) ? iv[0] : iv.start;
+    const end = Array.isArray(iv) ? iv[1] : iv.end;
+    return `${formatTimeStr(start)} - ${formatTimeStr(end)}`;
+  }).join(' & ');
+};
+
+const mapDbDoctor = (id, data) => {
+  const normalizeName = (name) => {
+    return name ? name.toLowerCase().replace(/^dr\.\s*/, '').replace(/^dr\s*/, '').replace(/[^a-z0-9]/g, '') : '';
+  };
+
+  const nameKey = normalizeName(data.name);
+  const template = DOCTOR_TEMPLATES[nameKey] || {};
+
+  const specialty = data.specialty || data.specialization || 'Homeopathic Physician';
+  const qualification = data.qualification || 'BHMS, MD (Homeo)';
+  const experience = data.experience || '10+ Years';
+  const bio = data.bio || `Dr. ${data.name} is a highly dedicated ${specialty} specializing in clinical homeopathy. With structured therapeutics and personalized care, they treat complex conditions naturally.`;
+  const expertiseList = data.expertiseList || (template ? ['Chronic Diseases', 'Constitutional Medicine'] : []);
+
+  const expertiseString = expertiseList.join(', ');
+  const expertise = expertiseString.length > 35 ? expertiseString.substring(0, 32) + '...' : expertiseString;
+
+  const rating = template.rating || '4.8';
+  const reviews = template.reviews || '120';
+  const image = data.photoUrl || data.image || data.photoURL || template.image || 'https://images.unsplash.com/photo-1559839734-2b71f153678e?auto=format&fit=crop&q=80&w=300';
+
+  let schedule = [];
+  if (data.timings && Array.isArray(data.timings) && data.timings.length > 0) {
+    data.timings.forEach(t => {
+      if (t.daySchedule) {
+        // Group days with identical timings
+        const groups = {}; // formattedIvs -> array of day integers
+        [1, 2, 3, 4, 5, 6, 0].forEach(d => { // Mon to Sun order
+          const ivs = t.daySchedule[d] || t.daySchedule[String(d)] || [];
+          if (ivs.length > 0) {
+            const formattedIvs = ivs.map(iv => {
+              const start = iv.start || (Array.isArray(iv) ? iv[0] : '');
+              const end   = iv.end   || (Array.isArray(iv) ? iv[1] : '');
+              return `${formatTimeStr(start)} - ${formatTimeStr(end)}`;
+            }).join(' & ');
+            if (!groups[formattedIvs]) {
+              groups[formattedIvs] = [];
+            }
+            groups[formattedIvs].push(d);
+          }
+        });
+        Object.keys(groups).forEach(formattedIvs => {
+          schedule.push({
+            branch: t.branch,
+            days: getDaysLabel(groups[formattedIvs]),
+            hours: formattedIvs
+          });
+        });
+      } else {
+        // Legacy format
+        schedule.push({
+          branch: t.branch,
+          days: getDaysLabel(t.dayOfWeek),
+          hours: formatIntervals(t.intervals)
+        });
+      }
+    });
+  } else {
+    const doctorBranches = data.branchName ? [data.branchName] : ['KPHB', 'Chandnagar', 'Nallagandla', 'Dilshuknagar'];
+    schedule = doctorBranches.map(brName => ({
+      branch: brName,
+      days: 'Mon - Sun',
+      hours: '10:00 AM - 02:00 PM & 05:00 PM - 08:00 PM'
+    }));
+  }
+
+  return {
+    id,
+    name: data.name,
+    qualification,
+    experience,
+    specialty,
+    expertise,
+    image,
+    rating,
+    reviews,
+    availability: 'Active Schedule',
+    online: true,
+    bio,
+    expertiseList,
+    schedule
+  };
+};
+
+const DoctorsList = ({ navigation, route }) => {
+  const [doctorsList, setDoctorsList] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState(route.params?.initialSearch || '');
   const [doctorsBanner, setDoctorsBanner] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const onRefresh = React.useCallback(() => {
+  const fetchDoctors = async () => {
+    try {
+      const q = query(collection(db, 'users'), where('role', '==', 'doctor'));
+      const snap = await getDocs(q);
+      const list = [];
+      snap.forEach(d => {
+        list.push(mapDbDoctor(d.id, d.data()));
+      });
+      setDoctorsList(list);
+    } catch (err) {
+      console.error("Error fetching doctors for list:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const onRefresh = React.useCallback(async () => {
     setRefreshing(true);
-    setTimeout(() => {
-      setRefreshing(false);
-    }, 1000);
+    await fetchDoctors();
+    setRefreshing(false);
   }, []);
 
   useEffect(() => {
-    const unsub = onSnapshot(doc(db, 'banners', 'doctors'), (snap) => {
-      if (snap.exists()) {
-        setDoctorsBanner(snap.data().imageUrl);
-      } else {
-        setDoctorsBanner(null);
-      }
-    });
-    return () => unsub();
+    fetchDoctors();
   }, []);
-
-  const doctors = [
-    {
-      id: '1',
-      name: 'Dr. Prashanth K Vaidya',
-      qualification: 'BHMS, MD (Homeo)',
-      experience: '18+ Years',
-      specialty: 'Homeopathic Physician',
-      expertise: 'Chronic Diseases, Autoimmune...',
-      image: 'https://images.unsplash.com/photo-1612349317150-e413f6a5b16d?auto=format&fit=crop&q=80&w=300',
-      rating: '4.8',
-      reviews: '320',
-      availability: 'Active Schedule',
-      time: 'Multiple Branches',
-      online: true,
-      bio: 'Dr. Prashanth K Vaidya is a highly distinguished Homeopathic Physician specializing in advanced constitutional medicine. With over 18 years of clinical experience, he successfully treats complex chronic conditions, autoimmune diseases, and respiratory disorders, offering a personalized path to natural wellness.',
-      expertiseList: ['Autoimmune Conditions', 'Chronic Respiratory Diseases', 'Dermatology & Psoriasis', 'Allergy Management'],
-      schedule: [
-        { branch: 'KPHB', days: 'Mon, Wed, Fri, Sat', hours: '12:30 PM - 2:00 PM & 5:00 PM - 7:00 PM' },
-        { branch: 'CHNR', days: 'Mon, Wed, Fri, Sat', hours: '10:00 AM - 12:00 PM & 8:00 PM - 10:30 PM' },
-        { branch: 'CHNR', days: 'Sunday', hours: '11:00 AM - 1:00 PM' },
-        { branch: 'Nallagandla', days: 'Thursday', hours: '11:00 AM - 2:00 PM & 6:00 PM - 10:00 PM' },
-        { branch: 'Nallagandla', days: 'Sunday', hours: '6:00 PM - 11:00 PM' }
-      ]
-    },
-    {
-      id: '2',
-      name: 'Dr. CH. Rama Krishna',
-      qualification: 'BHMS, MD (Homeo)',
-      experience: '15+ Years',
-      specialty: 'Homeopathic Physician',
-      expertise: 'Constitutional Remedy, Pediatrics...',
-      image: 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&q=80&w=300',
-      rating: '4.9',
-      reviews: '410',
-      availability: 'Active Schedule',
-      time: 'Multiple Branches',
-      online: true,
-      bio: 'Dr. CH. Rama Krishna is a celebrated specialist in classical homeopathy with 15+ years of active experience. Known for his compassionate approach, he treats pediatric disorders, gastrointestinal diseases, and nervous system imbalances with highly structured constitutional therapeutics.',
-      expertiseList: ['Pediatric Healthcare', 'Gastrointestinal Disorders', 'Nervous System Health', 'Classical Homeopathy'],
-      schedule: [
-        { branch: 'DSNR', days: 'Sun, Mon, Tue, Wed, Thu', hours: '10:00 AM - 2:00 PM & 5:00 PM - 8:00 PM' },
-        { branch: 'Nallagandla', days: 'Fri, Sat', hours: '10:00 AM - 8:00 PM' }
-      ]
-    },
-    {
-      id: '3',
-      name: 'Dr. Jobedah Parveez',
-      qualification: 'BHMS, MD (Homeo)',
-      experience: '13+ Years',
-      specialty: 'Homeopathic Physician',
-      expertise: 'Skin & Hair, Pediatrics, Asthma...',
-      image: 'https://images.unsplash.com/photo-1594824476967-48c8b964273f?auto=format&fit=crop&q=80&w=300',
-      rating: '4.7',
-      reviews: '285',
-      availability: 'Active Schedule',
-      time: 'Multiple Branches',
-      online: true,
-      bio: 'Dr. Jobedah Parveez is a renowned expert in homeopathic cosmetology and family medicine. Combining advanced homeopathic science with natural aesthetics, she offers long-lasting, side-effect-free solutions for chronic skin conditions, hair disorders, and childhood asthma.',
-      expertiseList: ['Skin & Cosmetology', 'Hair Fall & Alopecia', 'Pediatric Asthma', 'Metabolic Health'],
-      schedule: [
-        { branch: 'Nallagandla', days: 'Monday', hours: '11:00 AM - 1:00 PM & 6:00 PM - 7:30 PM' },
-        { branch: 'KPHB', days: 'Tue, Wed, Fri', hours: '12:30 PM - 2:00 PM' },
-        { branch: 'KPHB', days: 'Saturday', hours: '12:30 PM - 2:00 PM & 5:00 PM - 7:00 PM' }
-      ]
-    },
-    {
-      id: '4',
-      name: 'Dr. Padma Priya',
-      qualification: 'BHMS, MD (Homeo)',
-      experience: '12+ Years',
-      specialty: 'Homeopathic Physician',
-      expertise: 'Gynecology, Gastrointestinal...',
-      image: 'https://images.unsplash.com/photo-1559839734-2b71f153678e?auto=format&fit=crop&q=80&w=300',
-      rating: '4.6',
-      reviews: '210',
-      availability: 'Active Schedule',
-      time: 'Multiple Branches',
-      online: true,
-      bio: 'Dr. Padma Priya is an exceptional homeopathic practitioner specializing in women’s wellness, endocrinology, and hormonal balances. She holds a strong track record in caring for female reproductive health, thyroid disorders, and chronic digestive illnesses.',
-      expertiseList: ['Gynecology & Hormones', 'Thyroid & Endocrine Care', 'Digestive Illnesses', 'Counseling & Mental Wellness'],
-      schedule: [
-        { branch: 'Nallagandla', days: 'Tue, Wed', hours: '10:00 AM - 8:00 PM' },
-        { branch: 'Nallagandla', days: 'Sunday', hours: '10:00 AM - 5:00 PM' },
-        { branch: 'CHNR', days: 'Mon, Fri', hours: '12:00 PM - 8:00 PM' },
-        { branch: 'CHNR', days: 'Sunday', hours: '5:30 PM - 8:00 PM' },
-        { branch: 'CHNR', days: 'Thursday', hours: '10:00 AM - 8:00 PM' }
-      ]
-    }
-  ];
 
   const [expandedDocId, setExpandedDocId] = React.useState(null);
   const [selectedDoctorForModal, setSelectedDoctorForModal] = React.useState(null);
@@ -232,18 +287,20 @@ const DoctorsList = ({ navigation }) => {
             placeholder="Search doctors, specialties, symptoms..."
             style={styles.searchInput}
             placeholderTextColor="#94a3b8"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
           />
         </View>
       </View>
 
-      <ScrollView 
-        showsVerticalScrollIndicator={false} 
+      <ScrollView
+        showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
         refreshControl={
-          <RefreshControl 
-            refreshing={refreshing} 
-            onRefresh={onRefresh} 
-            colors={[COLORS.secondary]} 
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[COLORS.secondary]}
             tintColor={COLORS.secondary}
           />
         }
@@ -276,14 +333,28 @@ const DoctorsList = ({ navigation }) => {
         <View style={styles.sectionHeader}>
           <View>
             <Text style={styles.sectionTitle}>All Doctors</Text>
-            <Text style={styles.sectionSub}>120+ doctors available</Text>
+            <Text style={styles.sectionSub}>
+              {loading ? 'Loading doctors...' : `${doctorsList.length} doctor${doctorsList.length === 1 ? '' : 's'} available`}
+            </Text>
           </View>
         </View>
 
         {/* Doctors List */}
-        {doctors.map(doc => (
-          <DoctorCard key={doc.id} doctor={doc} />
-        ))}
+        {loading ? (
+          <ActivityIndicator color={COLORS.secondary} style={{ marginVertical: 30 }} size="large" />
+        ) : (
+          doctorsList.filter(doc => {
+            const queryStr = searchQuery.toLowerCase();
+            return (
+              doc.name.toLowerCase().includes(queryStr) ||
+              doc.specialty.toLowerCase().includes(queryStr) ||
+              doc.qualification.toLowerCase().includes(queryStr) ||
+              (doc.expertiseList && doc.expertiseList.some(exp => exp.toLowerCase().includes(queryStr)))
+            );
+          }).map(doc => (
+            <DoctorCard key={doc.id} doctor={doc} />
+          ))
+        )}
 
         {/* Verified Footer */}
         <Surface style={styles.verifiedFooter}>

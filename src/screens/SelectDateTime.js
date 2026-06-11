@@ -7,7 +7,7 @@ import { Calendar } from 'react-native-calendars';
 import { Clock } from 'lucide-react-native';
 
 const SelectDateTime = ({ navigation, route }) => {
-  const { branch, doctor } = route.params;
+  const { branch = {}, doctor = {} } = route.params || {};
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedSlot, setSelectedSlot] = useState('');
 
