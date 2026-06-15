@@ -84,6 +84,69 @@ const getBranchDirectionLink = (branchName) => {
   if (name.includes('chandanagar') || name.includes('chnr') || name.includes('chandnagar')) return 'https://www.google.com/maps/search/?api=1&query=Spiritual+Homeopathy+Chandnagar';
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(branchName)}`;
 };
+
+const isSlotBlockedByNoShow = (slotTimeStr, dateString, noShows) => {
+  if (!noShows || noShows.length === 0) return false;
+  
+  const parseTimeToMinutes = (timeStr) => {
+    const match = timeStr.match(/(\d+):(\d+)\s*(AM|PM)/i);
+    if (!match) return 0;
+    let hours = parseInt(match[1], 10);
+    const minutes = parseInt(match[2], 10);
+    const ampm = match[3].toUpperCase();
+    if (ampm === 'PM' && hours < 12) hours += 12;
+    if (ampm === 'AM' && hours === 12) hours = 0;
+    return hours * 60 + minutes;
+  };
+  
+  const slotMin = parseTimeToMinutes(slotTimeStr);
+  
+  for (const ns of noShows) {
+    if (ns.type === 'date_range') {
+      if (dateString < ns.startDate || dateString > ns.endDate) {
+        continue;
+      }
+    } else {
+      if (ns.date !== dateString) {
+        continue;
+      }
+    }
+    
+    if (ns.type === 'session') {
+      if (ns.session === 'all') {
+        return true;
+      }
+      if (ns.session === 'morning') {
+        if (slotMin < 840) return true; // before 2:00 PM
+      }
+      if (ns.session === 'evening') {
+        if (slotMin >= 840) return true; // after 2:00 PM
+      }
+    } else if (ns.type === 'time_range') {
+      const parse24hToMinutes = (tStr) => {
+        if (!tStr) return 0;
+        const parts = tStr.split(':');
+        if (parts.length < 2) return 0;
+        return parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
+      };
+      const nsStart = parse24hToMinutes(ns.startTime);
+      const nsEnd = parse24hToMinutes(ns.endTime);
+      if (slotMin >= nsStart && slotMin < nsEnd) {
+        return true;
+      }
+    } else {
+      // type === 'date'
+      return true;
+    }
+  }
+  return false;
+};
+
+const normalizeBranchName = (name) => {
+  if (!name) return '';
+  return name.toLowerCase().replace(/\s*branch\s*/i, '').replace(/[^a-z0-9]/g, '').trim();
+};
+
 const BookAppointment = ({ route, navigation }) => {
   const { userData } = useAuth();
   // Form State
@@ -246,10 +309,10 @@ const BookAppointment = ({ route, navigation }) => {
   const resetForm = () => {
     setPatientData({
       fullName: userData?.fullName || '',
-      patientName: '',
+      patientName: profiles.length > 0 ? '' : (userData?.fullName || ''),
       regID: 'RK/Dilshuknagar/0001',
-      phone: '',
-      email: '',
+      phone: profiles.length > 0 ? '' : (userData?.phone || ''),
+      email: profiles.length > 0 ? '' : (userData?.email || ''),
       source: '',
       modeOfConsultation: 'In-Clinic',
       subject: '',
@@ -258,8 +321,20 @@ const BookAppointment = ({ route, navigation }) => {
       doctor: null,
       timeSlot: null
     });
-    setSelectedProfile(null);
-    setShowForm(false);
+    if (profiles.length > 0) {
+      const defaultProfile = profiles[0];
+      setSelectedProfile(defaultProfile);
+      setPatientData(prev => ({
+        ...prev,
+        patientName: defaultProfile.name,
+        phone: defaultProfile.phone,
+        email: defaultProfile.email
+      }));
+      setShowForm(false);
+    } else {
+      setSelectedProfile(null);
+      setShowForm(true);
+    }
   };
 
   useEffect(() => {
@@ -378,16 +453,28 @@ const BookAppointment = ({ route, navigation }) => {
   // 1. Initial Doctor Setup from Navigation Param
   useEffect(() => {
     const routeDoctorId = route?.params?.doctorId;
-    if (routeDoctorId && DOCTOR_SCHEDULES[routeDoctorId]) {
-      const selectedDoctor = DOCTOR_SCHEDULES[routeDoctorId];
-      setPatientData(prev => ({
-        ...prev,
-        doctor: selectedDoctor,
-        branch: null,
-        timeSlot: null
-      }));
+    if (routeDoctorId) {
+      if (DOCTOR_SCHEDULES[routeDoctorId]) {
+        const selectedDoctor = DOCTOR_SCHEDULES[routeDoctorId];
+        setPatientData(prev => ({
+          ...prev,
+          doctor: selectedDoctor,
+          branch: null,
+          timeSlot: null
+        }));
+      } else {
+        const found = doctors.find(d => d.id === routeDoctorId);
+        if (found) {
+          setPatientData(prev => ({
+            ...prev,
+            doctor: found,
+            branch: null,
+            timeSlot: null
+          }));
+        }
+      }
     }
-  }, [route?.params?.doctorId]);
+  }, [route?.params?.doctorId, doctors]);
 
   // 2. Dynamic slots listener
   useEffect(() => {
@@ -397,6 +484,43 @@ const BookAppointment = ({ route, navigation }) => {
       setAvailableSlots([]);
     }
   }, [patientData.doctor, patientData.branch, patientData.date]);
+
+  // Resolve template doctor ID to real Firestore document ID when doctors load
+  useEffect(() => {
+    if (patientData.doctor && doctors.length > 0) {
+      const dbDoc = doctors.find(d => d.name.toLowerCase() === patientData.doctor.name.toLowerCase());
+      if (dbDoc && dbDoc.id !== patientData.doctor.id) {
+        setPatientData(prev => ({
+          ...prev,
+          doctor: dbDoc
+        }));
+      }
+    }
+  }, [doctors, patientData.doctor]);
+
+  const getFirstAvailableDate = (doctor, branchName, fallbackDate) => {
+    if (!doctor || !branchName) return fallbackDate || new Date();
+    const start = new Date();
+    for (let i = 0; i < 30; i++) {
+      const d = new Date(start.getTime() + i * 24 * 60 * 60 * 1000);
+      const slots = generateSlotsForSelected(doctor, branchName, d);
+      if (slots.length > 0) {
+        return d;
+      }
+    }
+    return fallbackDate || start;
+  };
+
+  // Adjust date to first available day when doctor or branch changes
+  useEffect(() => {
+    if (patientData.doctor && patientData.branch) {
+      const slots = generateSlotsForSelected(patientData.doctor, patientData.branch.name, patientData.date);
+      if (slots.length === 0) {
+        const nextAvail = getFirstAvailableDate(patientData.doctor, patientData.branch.name, patientData.date);
+        setPatientData(prev => ({ ...prev, date: nextAvail, timeSlot: null }));
+      }
+    }
+  }, [patientData.doctor, patientData.branch]);
 
   // 3. Dynamic Registration ID Setup (Removed dummy effect, will generate on confirm)
 
@@ -410,7 +534,7 @@ const BookAppointment = ({ route, navigation }) => {
     // Find matching schedule timing object supporting both schemas
     const dayTimings = [];
     (docSched.timings || []).forEach(t => {
-      if (t.branch.toUpperCase() !== branchName.toUpperCase()) return;
+      if (normalizeBranchName(t.branch) !== normalizeBranchName(branchName)) return;
       if (t.daySchedule) {
         const ivs = t.daySchedule[day] || t.daySchedule[String(day)] || [];
         if (ivs.length > 0) {
@@ -467,7 +591,7 @@ const BookAppointment = ({ route, navigation }) => {
     // Find other branches where the doctor is available on this day
     const availableOtherBranches = [];
     docSched.timings.forEach(t => {
-      if (t.branch.toUpperCase() === selectedBranchName.toUpperCase()) return;
+      if (normalizeBranchName(t.branch) === normalizeBranchName(selectedBranchName)) return;
       if (t.daySchedule) {
         const ivs = t.daySchedule[day] || t.daySchedule[String(day)] || [];
         if (ivs.length > 0) {
@@ -556,6 +680,22 @@ const BookAppointment = ({ route, navigation }) => {
         counts[b.timeSlot] = (counts[b.timeSlot] || 0) + 1;
       });
 
+      // Fetch Doctor No Shows and filter by branch in memory
+      const qNoShows = query(
+        collection(db, 'doctor_no_shows'),
+        where('doctorId', '==', patientData.doctor.id)
+      );
+      const snapNoShows = await getDocs(qNoShows);
+      const activeNoShows = [];
+      const normFormBranch = (patientData.branch.name || '').toLowerCase().replace(/\s*branch\s*/i, '').trim();
+      snapNoShows.forEach(docSnap => {
+        const ns = docSnap.data();
+        const nsBranch = (ns.branchName || ns.branchId || '').toLowerCase().replace(/\s*branch\s*/i, '').trim();
+        if (nsBranch === normFormBranch) {
+          activeNoShows.push(ns);
+        }
+      });
+
       const today = new Date();
       const isSelectedDateToday =
         patientData.date.getDate() === today.getDate() &&
@@ -580,11 +720,13 @@ const BookAppointment = ({ route, navigation }) => {
         const booked = counts[time] || 0;
         const sessionsLeft = 3 - booked;
         const isPastSlot = isSelectedDateToday && parseTimeToMinutes(time) <= currentMinutes;
+        const isNoShowBlocked = isSlotBlockedByNoShow(time, dateString, activeNoShows);
         return {
           time,
           bookedCount: booked,
           sessionsLeft: sessionsLeft > 0 ? sessionsLeft : 0,
-          isAvailable: booked < 3 && !isPastSlot
+          isAvailable: booked < 3 && !isPastSlot && !isNoShowBlocked,
+          isBlockedByNoShow: isNoShowBlocked
         };
       });
 
@@ -667,6 +809,38 @@ const BookAppointment = ({ route, navigation }) => {
       const month = String(patientData.date.getMonth() + 1).padStart(2, '0');
       const day = String(patientData.date.getDate()).padStart(2, '0');
       const dateString = `${year}-${month}-${day}`;
+
+      // Resolve doctor ID from name if it's a template ID (or resolve it anyway to be safe)
+      let resolvedDoctorId = patientData.doctor.id;
+      if (doctors && doctors.length > 0) {
+        const matched = doctors.find(d => d.name.toLowerCase() === patientData.doctor.name.toLowerCase());
+        if (matched) {
+          resolvedDoctorId = matched.id;
+        }
+      }
+
+      // Check if slot falls in a Doctor No Show block
+      const qNoShows = query(
+        collection(db, 'doctor_no_shows'),
+        where('doctorId', '==', resolvedDoctorId)
+      );
+      const snapNoShows = await getDocs(qNoShows);
+      const activeNoShows = [];
+      const normFormBranch = (patientData.branch.name || '').toLowerCase().replace(/\s*branch\s*/i, '').trim();
+      snapNoShows.forEach(docSnap => {
+        const ns = docSnap.data();
+        const nsBranch = (ns.branchName || ns.branchId || '').toLowerCase().replace(/\s*branch\s*/i, '').trim();
+        if (nsBranch === normFormBranch) {
+          activeNoShows.push(ns);
+        }
+      });
+
+      if (isSlotBlockedByNoShow(patientData.timeSlot, dateString, activeNoShows)) {
+        Alert.alert('Cannot Book', `Dr. ${patientData.doctor.name} is marked as NO SHOW (unavailable) for this time period.`);
+        setLoading(false);
+        return;
+      }
+
       const formattedDateStr = patientData.date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
       const appointmentData = {
@@ -676,7 +850,7 @@ const BookAppointment = ({ route, navigation }) => {
         email: patientData.email,
         branchId: patientData.branch.id,
         branchName: patientData.branch.name,
-        doctorId: patientData.doctor.id,
+        doctorId: resolvedDoctorId,
         doctorName: patientData.doctor.name,
         specialty: patientData.doctor.specialty || '',
         doctorImage: patientData.doctor.image || '',
@@ -703,6 +877,20 @@ const BookAppointment = ({ route, navigation }) => {
         await scheduleAppointmentReminder(patientData.doctor.name, dateString, patientData.timeSlot);
       } catch (notifErr) {
         console.error("Error dispatching notification triggers:", notifErr);
+      }
+
+      // Add to Firestore notifications collection so it shows in the app Notification screen
+      try {
+        await addDoc(collection(db, 'notifications'), {
+          userId: auth.currentUser.uid,
+          title: '🎉 Appointment Booked!',
+          body: `Your consultation with Dr. ${patientData.doctor.name} is confirmed for ${formattedDateStr} at ${patientData.timeSlot}.`,
+          type: 'booking_confirmed',
+          isRead: false,
+          createdAt: serverTimestamp()
+        });
+      } catch (notifDocErr) {
+        console.error("Error creating booking notification document:", notifDocErr);
       }
 
       // Add to Firestore mail collection for backend email trigger
@@ -758,6 +946,7 @@ const BookAppointment = ({ route, navigation }) => {
       }
 
       setBookingSuccess(true);
+      resetForm();
     } catch (error) {
       console.error("[DEBUG] Booking error details:", error);
       Alert.alert('Error', 'Failed to book appointment.');
@@ -806,7 +995,7 @@ const BookAppointment = ({ route, navigation }) => {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
         <View style={styles.header}>
           <TouchableOpacity onPress={() => navigation.goBack()} style={styles.iconBtn}>
@@ -979,7 +1168,32 @@ const BookAppointment = ({ route, navigation }) => {
                 <TouchableOpacity style={styles.dropdown} onPress={() => setShowDatePicker(true)}>
                   <CalendarIcon size={18} color="#94a3b8" /><Text style={styles.dropdownText}>{patientData.date.toLocaleDateString()}</Text><CalendarIcon size={18} color="#94a3b8" />
                 </TouchableOpacity>
-                {showDatePicker && <DateTimePicker value={patientData.date} mode="date" display="default" minimumDate={new Date()} onValueChange={(event, selectedDate) => { setShowDatePicker(false); if (selectedDate) setPatientData({ ...patientData, date: selectedDate }); }} onDismiss={() => setShowDatePicker(false)} />}
+                {showDatePicker && (
+                  <DateTimePicker
+                    value={patientData.date}
+                    mode="date"
+                    display="default"
+                    minimumDate={new Date()}
+                    maximumDate={new Date(new Date().getTime() + 30 * 24 * 60 * 60 * 1000)}
+                    onChange={(event, selectedDate) => {
+                      setShowDatePicker(false);
+                      if (selectedDate) {
+                        if (patientData.doctor && patientData.branch) {
+                          const slots = generateSlotsForSelected(patientData.doctor, patientData.branch.name, selectedDate);
+                          if (slots.length === 0) {
+                            Alert.alert(
+                              'Doctor Unavailable',
+                              `Dr. ${patientData.doctor.name} is not scheduled to work at ${patientData.branch.name} on ${selectedDate.toLocaleDateString('en-US', { weekday: 'long' })}s.`
+                            );
+                            return;
+                          }
+                        }
+                        setPatientData({ ...patientData, date: selectedDate, timeSlot: null });
+                      }
+                    }}
+                    onDismiss={() => setShowDatePicker(false)}
+                  />
+                )}
               </View>
             </View>
 
@@ -1183,6 +1397,8 @@ const BookAppointment = ({ route, navigation }) => {
                         ]}>
                           {`${slot.sessionsLeft} left`}
                         </Text>
+                      ) : slot.isBlockedByNoShow ? (
+                        <View style={[styles.fullBadge, { backgroundColor: '#fee2e2' }]}><Text style={[styles.fullText, { color: '#ef4444' }]}>No Show</Text></View>
                       ) : (
                         <View style={styles.fullBadge}><Text style={styles.fullText}>Full</Text></View>
                       )}

@@ -5,10 +5,68 @@ import { Text, Button, Surface, Divider, TextInput } from 'react-native-paper';
 import { COLORS, SIZES } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../firebase';
-import { collection, addDoc, serverTimestamp, doc, getDoc, updateDoc, increment } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, doc, getDoc, updateDoc, increment, query, where, getDocs } from 'firebase/firestore';
 import { Calendar, Clock, MapPin, User, CreditCard } from 'lucide-react-native';
 import RazorpayCheckout from 'react-native-razorpay';
 import { generateRegistrationId } from '../utils/idGenerator';
+import { scheduleBookingSuccessNotification, scheduleAppointmentReminder } from '../utils/notificationHelper';
+
+const isSlotBlockedByNoShow = (slotTimeStr, dateString, noShows) => {
+  if (!noShows || noShows.length === 0) return false;
+  
+  const parseTimeToMinutes = (timeStr) => {
+    const match = timeStr.match(/(\d+):(\d+)\s*(AM|PM)/i);
+    if (!match) return 0;
+    let hours = parseInt(match[1], 10);
+    const minutes = parseInt(match[2], 10);
+    const ampm = match[3].toUpperCase();
+    if (ampm === 'PM' && hours < 12) hours += 12;
+    if (ampm === 'AM' && hours === 12) hours = 0;
+    return hours * 60 + minutes;
+  };
+  
+  const slotMin = parseTimeToMinutes(slotTimeStr);
+  
+  for (const ns of noShows) {
+    if (ns.type === 'date_range') {
+      if (dateString < ns.startDate || dateString > ns.endDate) {
+        continue;
+      }
+    } else {
+      if (ns.date !== dateString) {
+        continue;
+      }
+    }
+    
+    if (ns.type === 'session') {
+      if (ns.session === 'all') {
+        return true;
+      }
+      if (ns.session === 'morning') {
+        if (slotMin < 840) return true; // before 2:00 PM
+      }
+      if (ns.session === 'evening') {
+        if (slotMin >= 840) return true; // after 2:00 PM
+      }
+    } else if (ns.type === 'time_range') {
+      const parse24hToMinutes = (tStr) => {
+        if (!tStr) return 0;
+        const parts = tStr.split(':');
+        if (parts.length < 2) return 0;
+        return parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
+      };
+      const nsStart = parse24hToMinutes(ns.startTime);
+      const nsEnd = parse24hToMinutes(ns.endTime);
+      if (slotMin >= nsStart && slotMin < nsEnd) {
+        return true;
+      }
+    } else {
+      // type === 'date'
+      return true;
+    }
+  }
+  return false;
+};
 
 const BookingSummary = ({ navigation, route }) => {
   const { branch = {}, doctor = {}, date = '', slot = '' } = route.params || {};
@@ -44,13 +102,53 @@ const BookingSummary = ({ navigation, route }) => {
 
   const saveAppointment = async () => {
     try {
+      // Resolve doctor ID from name if it's a template ID (or resolve it anyway to be safe)
+      let resolvedDoctorId = doctor.id;
+      try {
+        const qDoc = query(collection(db, 'users'), where('role', '==', 'doctor'));
+        const snapDoc = await getDocs(qDoc);
+        const normalizeName = (n) => n.toLowerCase().replace(/^dr\.\s*/, '').replace(/^dr\s*/, '').replace(/[^a-z0-9]/g, '');
+        const targetNormalized = normalizeName(doctor.name || '');
+        
+        snapDoc.forEach(d => {
+          const u = d.data();
+          if (normalizeName(u.name || '') === targetNormalized) {
+            resolvedDoctorId = d.id;
+          }
+        });
+      } catch (err) {
+        console.warn("Error resolving doctor UID in BookingSummary:", err);
+      }
+
+      // Check if slot falls in a Doctor No Show block
+      const qNoShows = query(
+        collection(db, 'doctor_no_shows'),
+        where('doctorId', '==', resolvedDoctorId)
+      );
+      const snapNoShows = await getDocs(qNoShows);
+      const activeNoShows = [];
+      const normFormBranch = (branch.name || '').toLowerCase().replace(/\s*branch\s*/i, '').trim();
+      snapNoShows.forEach(docSnap => {
+        const ns = docSnap.data();
+        const nsBranch = (ns.branchName || ns.branchId || '').toLowerCase().replace(/\s*branch\s*/i, '').trim();
+        if (nsBranch === normFormBranch) {
+          activeNoShows.push(ns);
+        }
+      });
+
+      if (isSlotBlockedByNoShow(slot, date, activeNoShows)) {
+        Alert.alert('Cannot Book', `Dr. ${doctor.name} is marked as NO SHOW (unavailable) for this time period.`);
+        setIsProcessing(false);
+        return;
+      }
+
       const appointmentData = {
         patientId: user.uid,
         patientName: userData?.fullName || 'Patient',
         patientPhone: userData?.phone || '',
         branchId: branch.id,
         branchName: branch.name,
-        doctorId: doctor.id,
+        doctorId: resolvedDoctorId,
         doctorName: doctor.name,
         date: date,
         dateString: date, // Ensuring backward parity and compatibility with all dashboards
@@ -65,7 +163,38 @@ const BookingSummary = ({ navigation, route }) => {
         registrationId: await generateRegistrationId(branch.name),
         bookedAt: serverTimestamp(),
       };
-      await addDoc(collection(db, 'appointments'), appointmentData);
+      const newApptRef = await addDoc(collection(db, 'appointments'), appointmentData);
+
+      // Trigger high-fidelity local push notifications!
+      try {
+        const dateObj = new Date(date);
+        const formattedDateStr = isNaN(dateObj.getTime())
+          ? date
+          : dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        await scheduleBookingSuccessNotification(doctor.name, formattedDateStr, slot);
+        await scheduleAppointmentReminder(doctor.name, date, slot);
+      } catch (notifErr) {
+        console.warn("Error dispatching notification triggers:", notifErr);
+      }
+
+      // Add to Firestore notifications collection so it shows in the app Notification screen
+      try {
+        const dateObj = new Date(date);
+        const formattedDateStr = isNaN(dateObj.getTime())
+          ? date
+          : dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        await addDoc(collection(db, 'notifications'), {
+          userId: user.uid,
+          title: '🎉 Appointment Booked!',
+          body: `Your consultation request with Dr. ${doctor.name} is submitted for ${formattedDateStr} at ${slot}.`,
+          type: 'booking_confirmed',
+          isRead: false,
+          appointmentId: newApptRef.id,
+          createdAt: serverTimestamp()
+        });
+      } catch (notifDocErr) {
+        console.warn("Error creating booking notification document:", notifDocErr);
+      }
 
       Alert.alert(
         'Booking Request Sent!',

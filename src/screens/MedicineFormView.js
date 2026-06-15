@@ -248,6 +248,15 @@ const MedicineFormView = ({ navigation, route }) => {
       }
     } catch (err) {
       console.error('Download error:', err);
+      const errMsg = err?.message || String(err);
+      if (
+        errMsg.toLowerCase().includes('cancel') ||
+        errMsg.toLowerCase().includes('reject') ||
+        errMsg.toLowerCase().includes('dismiss') ||
+        errMsg.toLowerCase().includes('processing')
+      ) {
+        return;
+      }
       Alert.alert('Error', 'Could not generate PDF. Please try again.');
     } finally {
       setDownloading(false);

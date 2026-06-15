@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, StyleSheet, ScrollView, TouchableOpacity, Image, Dimensions, TextInput, Alert, RefreshControl, Linking, Clipboard, Modal, NativeModules } from 'react-native';
+import { View, StyleSheet, ScrollView, TouchableOpacity, Image, Dimensions, TextInput, Alert, RefreshControl, Linking, Clipboard, Modal, NativeModules, Platform } from 'react-native';
 import { Text, Surface, Avatar, IconButton, Badge, Divider, ActivityIndicator } from 'react-native-paper';
 import { COLORS, SIZES } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
@@ -9,12 +9,18 @@ import {
   MapPin, Bell, Search, Calendar, Stethoscope,
   Hospital, ChevronRight,
   Star, Phone, HeartPulse, Brain, Bone, Baby,
-  Activity, User, Play, Info, Clock, Gift, Wallet, Tag, X, CheckCircle2, Coins
+  Activity, User, Play, Info, Clock, Gift, Wallet, Tag, X, CheckCircle2, Coins,
+  Folder, FolderOpen, FileVideo, Image as ImageIcon
 } from 'lucide-react-native';
 import Svg, { Path, Rect, Line, Circle, Defs, LinearGradient, RadialGradient, Stop } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import RazorpayCheckout from 'react-native-razorpay';
 import { schedulePaymentRequestNotification, schedulePaymentSuccessNotification, scheduleSplitPaymentSuccessNotification, scheduleSplitPaymentRequestNotification } from '../utils/notificationHelper';
+import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
+import { Notifications } from '../utils/notificationHelper';
+
+const APP_ICON_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAARkAAAEZCAIAAAAscsZAAAAACXBIWXMAABJ0AAASdAHeZh94AAAFXGlUWHRYTUw6Y29tLmFkb2JlLnhtcAAAAAAAPD94cGFja2V0IGJlZ2luPSfvu78nIGlkPSdXNU0wTXBDZWhpSHpyZVN6TlRjemtjOWQnPz4KPHg6eG1wbWV0YSB4bWxuczp4PSdhZG9iZTpuczptZXRhLyc+CjxyZGY6UkRGIHhtbG5zOnJkZj0naHR0cDovL3d3dy53My5vcmcvMTk5OS8wMi8yMi1yZGYtc3ludGF4LW5zIyc+CgogPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9JycKICB4bWxuczpBdHRyaWI9J2h0dHA6Ly9ucy5hdHRyaWJ1dGlvbi5jb20vYWRzLzEuMC8nPgogIDxBdHRyaWI6QWRzPgogICA8cmRmOlNlcT4KICAgIDxyZGY6bGkgcmRmOnBhcnNlVHlwZT0nUmVzb3VyY2UnPgogICAgIDxBdHRyaWI6Q3JlYXRlZD4yMDI2LTA1LTMxPC9BdHRyaWI6Q3JlYXRlZD4KICAgICA8QXR0cmliOkRhdGE+eyZxdW90O2RvYyZxdW90OzomcXVvdDtEQUhGYUk0MkVhcyZxdW90OywmcXVvdDt1c2VyJnF1b3Q7OiZxdW90O1VBRkhvNTkwX0xVJnF1b3Q7LCZxdW90O2JyYW5kJnF1b3Q7OiZxdW90O0plZXZhbiBSZWRkeSZxdW90O308L0F0dHJpYjpEYXRhPgogICAgIDxBdHRyaWI6RXh0SWQ+ZDg4ZDIxNGUtOWFlYi00YWQ0LWI2ZGQtYjVhMTE5YWVkNmUwPC9BdHRyaWI6RXh0SWQ+CiAgICAgPEF0dHJpYjpGYklkPjUyNTI2NTkxNDE3OTU4MDwvQXR0cmliOkZiSWQ+CiAgICAgPEF0dHJpYjpUb3VjaFR5cGU+MjwvQXR0cmliOlRvdWNoVHlwZT4KICAgIDwvcmRmOmxpPgogICA8L3JkZjpTZXE+CiAgPC9BdHRyaWI6QWRzPgogPC9yZGY6RGVzY3JpcHRpb24+CgogPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9JycKICB4bWxuczpkYz0naHR0cDovL3B1cmwub3JnL2RjL2VsZW1lbnRzLzEuMS8nPgogIDxkYzp0aXRsZT4KICAgPHJkZjpBbHQ+CiAgICA8cmRmOmxpIHhtbDpsYW5nPSd4LWRlZmF1bHQnPkxvY2FsTmVlZHMgJmFtcDtKb2JzIC0gMTA8L3JkZjpsaT4KICAgPC9yZGY6QWx0PgogIDwvZGM6dGl0bGU+CiA8L3JkZjpEZXNjcmlwdGlvbj4KCiA8cmRmOkRlc2NyaXB0aW9uIHJkZjphYm91dD0nJwogIHhtbG5zOnBkZj0naHR0cDovL25zLmFkb2JlLmNvbS9wZGYvMS4zLyc+CiAgPHBkZjpBdXRob3I+UHJlZXRoYW0gcmFtIEF2YWxhPC9wZGY6QXV0aG9yPgogPC9yZGY6RGVzY3JpcHRpb24+CgogPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9JycKICB4bWxuczp4bXA9J2h0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8nPgogIDx4bXA6Q3JlYXRvclRvb2w+Q2FudmEgKFJlbmRlcmVyKSBkb2M9REFIRmFJNDJFYXMgdXNlcj1VQUZIbzU5MF9MVSBicmFuZD1KZWV2YW4gUmVkZHk8L3htcDpDcmVhdG9yVG9vbD4KIDwvcmRmOkRlc2NyaXB0aW9uPgo8L3JkZjpSREY+CjwveDp4bXBtZXRhPgo8P3hwYWNrZXQgZW5kPSdyJz8+WkY3+QAAAE5lWElmTU0AKgAAAAgABAEaAAUAAAABAAAAPgEbAAUAAAABAAAARgEoAAMAAAABAAIAAAITAAMAAAABAAEAAAAAAAAAAAB4AAAAAQAAAHgAAAAByZF2EwAAI0FJREFUeJzt3Xl8FPX9P/DPzOx9Z3dzbO47IYQI4UY5FDxQOby1B62VVq3fb+vXtvpr1fqVeqDWVmtti7RaChUpXhSUinILcsmRkJBArs197ZG9d2dn5vsH/CiFQDKzn83uzr6fD/6APPjMvAN57cx85nMQHMchAEDEyFyXgIBIQJYAwAOyBAAekCUA8IAsAYAHZAkAPCBLAOABWQIAD8gSAHhAlgDAA7IEAB6QJQDwgCwBgAdkCQA8IEsA4AFZAgAPyBIAeECWAMADsgQAHpAlAPCALAGAB2QJADwgSwDgAVkCAA/IEgB4QJYAwAOyBAAekCUA8IAsAYAHZAkAPCBLAOABWQIAD8gSAHhAlgDAA7IEAB6QJQDwgCwBgAdkCQA8IEsA4AFZAgAPyBIAeECWAMADsgQAHpAlAPCALAGAB2QJADwgSwDgAVkCAA/IEgB4QJYAwAOyBAAekCUA8IAsAYAHZAkAPCBLAOABWQIAD8gSAHhAlgDAA7IEAB6QJQDwgCwBgAdkCQA8IEsA4AFZAgAPyBIAeECWAMADsgQAHpAlAPCALAGAB2QJADwgSwDgAVkCAA/IEgB4QJYAwAOyBAAekCUA8IAsAYAHZAkAPCBLAOABWQIAj/8Dby64yJO0J5oAAAAASUVORK5CYII=';
 
 // Custom SVG Icons to avoid undefined brand icons in lucide-react-native
 const YoutubeIcon = ({ size = 24, color, fill = 'none', style }) => {
@@ -79,6 +85,7 @@ const HomeScreen = ({ navigation }) => {
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const bannerScrollRef = useRef(null);
   const [rewardPoints, setRewardPoints] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   useEffect(() => {
     if (!user?.uid) return;
@@ -128,17 +135,314 @@ const HomeScreen = ({ navigation }) => {
     return () => unsub();
   }, [user]);
 
+  const isNotifFirstLoad = useRef(true);
+  useEffect(() => {
+    if (!user?.uid) return;
+    const q = query(
+      collection(db, 'notifications'),
+      where('userId', '==', user.uid),
+      where('isRead', '==', false)
+    );
+    const unsub = onSnapshot(q, (snapshot) => {
+      setUnreadNotifications(snapshot.size);
+
+      // On first load, we don't trigger push alerts for older unread messages
+      if (isNotifFirstLoad.current) {
+        isNotifFirstLoad.current = false;
+        return;
+      }
+
+      // Check document changes to find newly added unread notifications
+      snapshot.docChanges().forEach(async (change) => {
+        if (change.type === 'added') {
+          const newNotif = change.doc.data();
+          try {
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title: newNotif.title || 'Spiritual Homeopathy Clinic 🏥',
+                body: newNotif.body || '',
+                sound: true,
+                priority: 'max',
+                data: { type: newNotif.type || 'general' },
+                ...(Platform.OS === 'android' ? { channelId: 'booking_v2' } : {}),
+              },
+              trigger: { seconds: 1 },
+            });
+          } catch (notifErr) {
+            console.warn("Could not trigger local push alert:", notifErr);
+          }
+        }
+      });
+    }, (error) => {
+      console.warn("Error listening to unread notifications:", error);
+    });
+    return () => unsub();
+  }, [user]);
+
   // Video Section States
   const [videos, setVideos] = useState([]);
   const [videosLoading, setVideosLoading] = useState(true);
+  const [activeVideoTab, setActiveVideoTab] = useState('public'); // 'public' | 'shared'
+  const [sharedFolders, setSharedFolders] = useState([]);
+  const [sharedItems, setSharedItems] = useState([]);
+  const [allMediaItems, setAllMediaItems] = useState([]);
+  const [sharedLoading, setSharedLoading] = useState(true);
+  const [expandedFolder, setExpandedFolder] = useState(null);
 
   // Payment Requested States
   const [payModalVisible, setPayModalVisible] = useState(false);
   const [apptForPayment, setApptForPayment] = useState(null);
   const [processingPayment, setProcessingPayment] = useState(false);
   const [paymentSuccessData, setPaymentSuccessData] = useState(null);
+  const [activePaymentRequest, setActivePaymentRequest] = useState(null);
 
   const notifiedRequests = useRef(new Set());
+
+  const generateReceiptHtml = (appt, payData) => {
+    const isSplit = appt.paymentMethod === 'split';
+    const splitCounterMethod = appt.splitCounterMethod || 'cash';
+    const splitCounterAmount = Number(appt.splitCounterAmount) || 0;
+    const requestedAmount = Number(appt.requestedAmount) || Number(payData?.amount) || 600;
+    const totalAmount = isSplit ? (requestedAmount + splitCounterAmount) : requestedAmount;
+    
+    let paymentBreakdownRows = '';
+    if (isSplit) {
+      paymentBreakdownRows = `
+        <tr>
+          <td style="padding:10px; border-bottom:1px solid #e2e8f0; font-size:13px; color:#475569; font-weight:bold;">Counter Collection (${splitCounterMethod.toUpperCase()})</td>
+          <td style="padding:10px; border-bottom:1px solid #e2e8f0; font-size:13px; color:#1e293b; text-align:right; font-weight:700;">₹${splitCounterAmount.toFixed(2)}</td>
+        </tr>
+        <tr>
+          <td style="padding:10px; border-bottom:1px solid #e2e8f0; font-size:13px; color:#475569; font-weight:bold;">App Payment (UPI)</td>
+          <td style="padding:10px; border-bottom:1px solid #e2e8f0; font-size:13px; color:#1e293b; text-align:right; font-weight:700;">₹${requestedAmount.toFixed(2)}</td>
+        </tr>
+      `;
+    } else {
+      paymentBreakdownRows = `
+        <tr>
+          <td style="padding:10px; border-bottom:1px solid #e2e8f0; font-size:13px; color:#475569; font-weight:bold;">Online Payment (UPI/Card)</td>
+          <td style="padding:10px; border-bottom:1px solid #e2e8f0; font-size:13px; color:#1e293b; text-align:right; font-weight:700;">₹${totalAmount.toFixed(2)}</td>
+        </tr>
+      `;
+    }
+
+    const patientName = userData?.fullName || appt.patientName || appt.fullName || 'Patient';
+    const cleanPhone = (userData?.phone || appt.phone || appt.patientPhone || '').replace(/\D/g, '').slice(-10);
+    const transactionId = payData?.paymentId || appt.paymentId || 'TXN_MOCK_' + Math.random().toString(36).substring(2, 10).toUpperCase();
+    const paidAt = appt.paymentCollectedAt ? new Date(appt.paymentCollectedAt).toLocaleString('en-GB') : new Date().toLocaleString('en-GB');
+
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body { font-family: Arial, sans-serif; background:#fff; padding: 20px; }
+    .receipt-container {
+      width:520px;
+      margin:0 auto;
+      border:2px solid #298FCA;
+      border-radius:12px;
+      padding: 24px;
+      position: relative;
+    }
+    .header {
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      border-bottom:3px solid #298FCA;
+      padding-bottom:14px;
+    }
+    .clinic-logo-text { font-size:24px; font-weight:900; color:#298FCA; letter-spacing:1px; }
+    .clinic-tagline { font-size:9px; color:#64748b; margin-top:2px; letter-spacing:1px; font-weight:700; }
+    .receipt-title {
+      text-align:center;
+      font-size:18px;
+      font-weight:900;
+      color:#1e293b;
+      letter-spacing:2px;
+      margin: 15px 0;
+      text-transform: uppercase;
+    }
+    .meta-section {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 20px;
+      background: #f8fafc;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+    }
+    .meta-col { flex: 1; }
+    .meta-label { font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 800; }
+    .meta-value { font-size: 12px; color: #1e293b; font-weight: 700; margin-top: 2px; }
+    .details-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 25px;
+    }
+    .details-table th {
+      background: #298FCA;
+      color: #fff;
+      text-align: left;
+      padding: 10px;
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+    .details-table td {
+      padding: 12px 10px;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 13px;
+    }
+    .amount-box {
+      background: #f0fdf4;
+      border: 1.5px dashed #22c55e;
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 25px;
+    }
+    .amount-title { font-size: 14px; font-weight: 800; color: #166534; }
+    .amount-val { font-size: 18px; font-weight: 900; color: #166534; }
+    .paid-stamp {
+      border: 3px solid #22c55e;
+      color: #22c55e;
+      font-size: 14px;
+      font-weight: 900;
+      padding: 4px 10px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      transform: rotate(-5deg);
+      display: inline-block;
+    }
+    .footer {
+      border-top: 2px solid #e2e8f0;
+      padding-top: 15px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .footer-left { font-size: 10px; color: #64748b; line-height: 1.5; }
+    .footer-right { text-align: right; font-size: 10px; color: #64748b; line-height: 1.5; }
+    .branch-highlight { color: #298FCA; font-weight: 800; }
+  </style>
+</head>
+<body>
+  <div class="receipt-container">
+    <div class="header">
+      <div>
+        <div class="clinic-logo-text">SPIRITUAL</div>
+        <div class="clinic-tagline">WWW.SPIRITUALHOMEO.COM</div>
+      </div>
+      <div>
+        <img src="data:image/png;base64,${APP_ICON_BASE64}" style="height: 44px; width: 44px; border-radius: 6px;" />
+      </div>
+    </div>
+    <div class="receipt-title">Consultation Payment Receipt</div>
+    
+    <div class="meta-section">
+      <div class="meta-col">
+        <div class="meta-label">Patient Name</div>
+        <div class="meta-value">${patientName}</div>
+        <div style="font-size: 11px; color:#475569; margin-top: 2px;">+91 ${cleanPhone}</div>
+      </div>
+      <div class="meta-col" style="text-align: right;">
+        <div class="meta-label">Receipt Date</div>
+        <div class="meta-value">${new Date().toLocaleDateString('en-GB')}</div>
+        <div style="font-size: 11px; color:#475569; margin-top: 2px;">TXN: ${transactionId}</div>
+      </div>
+    </div>
+
+    <table class="details-table">
+      <thead>
+        <tr>
+          <th>Consultation Details</th>
+          <th style="text-align: right;">Information</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td style="font-weight: 700; color: #1e293b;">Doctor Name</td>
+          <td style="text-align: right; color: #475569;">Dr. ${appt.doctorName}</td>
+        </tr>
+        <tr>
+          <td style="font-weight: 700; color: #1e293b;">Specialty / Subject</td>
+          <td style="text-align: right; color: #475569;">${appt.specialty || 'General Homeopathy'}</td>
+        </tr>
+        <tr>
+          <td style="font-weight: 700; color: #1e293b;">Appointment Schedule</td>
+          <td style="text-align: right; color: #475569;">${appt.formattedDate || appt.date || ''} at ${appt.timeSlot}</td>
+        </tr>
+        <tr>
+          <td style="font-weight: 700; color: #1e293b;">Payment Method</td>
+          <td style="text-align: right; color: #475569; text-transform: uppercase;">${appt.paymentMethod || 'online'}</td>
+        </tr>
+        ${paymentBreakdownRows}
+        <tr>
+          <td style="font-weight: 700; color: #1e293b;">Transaction Timestamp</td>
+          <td style="text-align: right; color: #475569;">${paidAt}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="amount-box">
+      <div>
+        <div class="paid-stamp">PAID ✓</div>
+      </div>
+      <div style="text-align: right;">
+        <div class="amount-title">Total Amount Paid</div>
+        <div class="amount-val">₹${totalAmount.toFixed(2)}</div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <div class="footer-left">
+        <div>☎ <span style="font-weight: 800; color: #1e293b;">9030 176 176</span></div>
+        <div>✉ support@spiritualhomeo.com</div>
+      </div>
+      <div class="footer-right">
+        <div>Branch: <span class="branch-highlight">${appt.branchName || 'KPHB'}</span></div>
+        <div>www.spiritualhomeo.com</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+    `;
+  };
+
+  const handleShareInvoicePDF = async (appt, payData) => {
+    try {
+      const html = generateReceiptHtml(appt, payData);
+      const { uri } = await Print.printToFileAsync({ html, base64: false });
+      
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, {
+          mimeType: 'application/pdf',
+          dialogTitle: `Consultation Receipt – ${userData?.fullName || appt.patientName || 'Patient'}`,
+          UTI: 'com.adobe.pdf',
+        });
+      } else {
+        Alert.alert('Saved', `Receipt PDF saved to: ${uri}`);
+      }
+    } catch (err) {
+      console.error('Invoice generation error:', err);
+      const errMsg = err?.message || String(err);
+      if (
+        errMsg.toLowerCase().includes('cancel') ||
+        errMsg.toLowerCase().includes('reject') ||
+        errMsg.toLowerCase().includes('dismiss') ||
+        errMsg.toLowerCase().includes('processing')
+      ) {
+        return;
+      }
+      Alert.alert('PDF Error', 'Failed to generate and share payment receipt PDF.');
+    }
+  };
 
   const handleOpenAppPaySheet = (appt) => {
     setApptForPayment(appt);
@@ -146,14 +450,192 @@ const HomeScreen = ({ navigation }) => {
     setPayModalVisible(true);
   };
 
+  const handleSimulatePaymentSuccess = async (appt) => {
+    setProcessingPayment(true);
+    try {
+      const apptId = appt.id;
+      const requestedAmount = Number(appt.requestedAmount) || 600;
+      const paymentId = 'pay_MOCK' + Math.random().toString(36).substring(2, 12).toUpperCase();
+      const isSplit = appt.paymentMethod === 'split';
+      const splitCounterMethod = appt.splitCounterMethod || 'cash';
+      const splitCounterAmount = Number(appt.splitCounterAmount) || 0;
+      const totalPaidAmount = isSplit ? (requestedAmount + splitCounterAmount) : requestedAmount;
+
+      // Calculate reward points (2 points per ₹100)
+      const pointsEarned = Math.floor(totalPaidAmount / 100) * 2;
+      const randomHex = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const generatedCouponCode = `SPH-${randomHex}`;
+
+      // 1. Update Firestore appointment payment status + clear payment request
+      const collectionName = appt.sourceType === 'online' ? 'appointments' : 'patients';
+      const docRef = doc(db, collectionName, apptId);
+
+      const updatePayload = {
+        paymentStatus: 'paid',
+        amountPaid: totalPaidAmount,
+        paymentMethod: isSplit ? 'split' : 'online',
+        paymentCollectedAt: new Date().toISOString(),
+        paymentId: paymentId,
+        paymentRequested: false, // Clear banner after payment
+        paymentRequestedAt: null,
+        ...(isSplit ? {
+          paymentSplitDetails: {
+            [splitCounterMethod]: splitCounterAmount,
+            'upi': requestedAmount
+          }
+        } : {})
+      };
+      await updateDoc(docRef, updatePayload);
+
+      // Trigger local notification confirming success
+      try {
+        if (isSplit) {
+          await scheduleSplitPaymentSuccessNotification(appt.doctorName, totalPaidAmount, splitCounterAmount, splitCounterMethod, requestedAmount);
+        } else {
+          await schedulePaymentSuccessNotification(appt.doctorName, requestedAmount);
+        }
+      } catch (notifErr) {
+        console.warn("Error scheduling payment success notification:", notifErr);
+      }
+
+      // 2. Log transaction
+      await addDoc(collection(db, 'transactions'), {
+        type: 'consultation',
+        patientId: user.uid,
+        patientName: userData?.fullName || appt.patientName || 'Patient',
+        amount: requestedAmount,
+        method: 'online_razorpay',
+        paymentId: paymentId,
+        appointmentId: apptId,
+        doctorName: appt.doctorName,
+        branchName: appt.branchName,
+        timestamp: serverTimestamp()
+      });
+
+      // 3. Sync completed consultation fee paid visit to global patients collection for Admin Web revenue reports
+      try {
+        const cleanPhone = (appt.phone || userData?.phone || user.phoneNumber || '').replace(/\D/g, '').slice(-10);
+        const apptDate = appt.appointmentDate || (appt.date ? new Date(appt.date).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB'));
+
+        await addDoc(collection(db, 'patients'), {
+          fullName: userData?.fullName || appt.patientName || 'Online Patient',
+          phone: cleanPhone,
+          email: user.email || userData?.email || appt.email || '',
+          registrationId: appt.regId || 'ONLINE',
+          doctor: appt.doctorName || 'General Doctor',
+          subject: appt.specialty || appt.subject || 'Online Appointment Consultation',
+          appointmentDate: apptDate,
+          paymentStatus: 'paid',
+          paymentAmount: totalPaidAmount,
+          paymentMethod: isSplit ? 'split' : 'online',
+          paymentCollectedAt: new Date().toISOString(),
+          branchId: appt.branchId || 'Unknown',
+          branchName: appt.branchName || 'Unknown',
+          source: 'UserApp',
+          createdAt: new Date().toISOString(),
+          ...(isSplit ? {
+            paymentSplitDetails: {
+              [splitCounterMethod]: splitCounterAmount,
+              'upi': requestedAmount
+            }
+          } : {})
+        });
+      } catch (syncErr) {
+        console.error("Error syncing paid visit to patients collection:", syncErr);
+      }
+
+      // 4. Send permanent receipt notification to patient
+      try {
+        const splitMsgBody = isSplit
+          ? `Your consultation payment of ₹${totalPaidAmount} is complete: Paid ₹${splitCounterAmount} via ${splitCounterMethod.toUpperCase()} at counter and ₹${requestedAmount} via UPI.`
+          : `Your consultation fee of ₹${requestedAmount} has been paid successfully via UPI.`;
+
+        await addDoc(collection(db, 'notifications'), {
+          userId: user.uid,
+          title: '💳 Payment Completed',
+          body: splitMsgBody,
+          type: 'payment_receipt',
+          isRead: false,
+          createdAt: serverTimestamp()
+        });
+      } catch (notifErr) {
+        console.error("Error sending permanent payment receipt notification:", notifErr);
+      }
+
+      // 5. Award Reward Points
+      if (pointsEarned > 0) {
+        const userRef = doc(db, 'patients', user.uid);
+        const userSnap = await getDoc(userRef);
+        if (!userSnap.exists()) {
+          await setDoc(userRef, {
+            fullName: userData?.fullName || appt.patientName || 'Patient',
+            phone: userData?.phone || appt.phone || '',
+            email: user.email || '',
+            rewardPoints: pointsEarned,
+            createdAt: new Date().toISOString()
+          });
+        } else {
+          await updateDoc(userRef, {
+            rewardPoints: increment(pointsEarned)
+          });
+        }
+
+        await addDoc(collection(db, 'reward_points_transactions'), {
+          userId: user.uid,
+          patientName: userData?.fullName || appt.patientName || 'Patient',
+          type: 'earn',
+          points: pointsEarned,
+          description: `Earned ${pointsEarned} points for paying consultation fee for Dr. ${appt.doctorName}`,
+          createdAt: serverTimestamp()
+        });
+
+        const expiryDate = new Date();
+        expiryDate.setMonth(expiryDate.getMonth() + 3);
+        const expiryDateStr = expiryDate.toISOString().split('T')[0];
+
+        await addDoc(collection(db, 'coupons'), {
+          code: generatedCouponCode,
+          userId: user.uid,
+          patientName: userData?.fullName || appt.patientName || 'Patient',
+          patientPhone: userData?.phone || appt.phone || '',
+          pointsValue: pointsEarned,
+          discountAmount: pointsEarned,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          expiryDate: expiryDate,
+          expiryDateStr: expiryDateStr
+        });
+      }
+
+      // Update local state immediately so banner disappears
+      setUpcomingAppo(prev => prev && prev.id === apptId ? { ...prev, paymentStatus: 'paid', paymentRequested: false } : prev);
+      setActivePaymentRequest(prev => prev && prev.id === apptId ? { ...prev, paymentStatus: 'paid', paymentRequested: false } : prev);
+
+      // Show success screen in modal
+      setPaymentSuccessData({
+        couponCode: generatedCouponCode,
+        points: pointsEarned,
+        amount: totalPaidAmount
+      });
+      setProcessingPayment(false);
+    } catch (e) {
+      console.error('Error simulating payment completion:', e);
+      Alert.alert('Simulation Error', 'Failed to complete mock payment. Please try again.');
+      setProcessingPayment(false);
+    }
+  };
+
   const handleCompleteAppPayment = async () => {
     if (!apptForPayment) return;
     if (!NativeModules.RNRazorpayCheckout) {
       Alert.alert(
-        'Razorpay Module Missing',
-        'The Razorpay native module is not loaded. If you are running in Expo Go, please build the app as a Development Build (e.g. run "npx expo run:android" or "npm run android") to include native libraries.'
+        'Sandbox Payment Fallback',
+        'The native Razorpay module is missing (common in Expo Go). Would you like to simulate a successful payment for testing?',
+        [
+          { text: 'Cancel', onPress: () => setProcessingPayment(false), style: 'cancel' },
+          { text: 'Simulate Payment', onPress: () => handleSimulatePaymentSuccess(apptForPayment) }
+        ]
       );
-      setProcessingPayment(false);
       return;
     }
     setProcessingPayment(true);
@@ -331,6 +813,7 @@ const HomeScreen = ({ navigation }) => {
 
         // Update local state immediately so banner disappears
         setUpcomingAppo(prev => prev && prev.id === apptId ? { ...prev, paymentStatus: 'paid', paymentRequested: false } : prev);
+        setActivePaymentRequest(prev => prev && prev.id === apptId ? { ...prev, paymentStatus: 'paid', paymentRequested: false } : prev);
 
         // Show success screen in modal
         setPaymentSuccessData({
@@ -390,6 +873,88 @@ const HomeScreen = ({ navigation }) => {
     return () => unsub();
   }, []);
 
+  // Fetch shared media (folders & standalone files)
+  useEffect(() => {
+    const rawPhone = userData?.phone || user?.phoneNumber || '';
+    const cleanPhone = rawPhone.replace(/\D/g, '').slice(-10);
+    if (!cleanPhone) {
+      setSharedLoading(false);
+      return;
+    }
+
+    setSharedLoading(true);
+
+    const qShared = query(collection(db, 'shared_media'), where('patientPhone', '==', cleanPhone));
+    const qFolders = collection(db, 'media_folders');
+    const qItems = collection(db, 'media_items');
+
+    let sharedRecords = [];
+    let allFolders = [];
+    let allItems = [];
+
+    const updateCombinedSharedMedia = () => {
+      const sharedFolderIds = new Set(
+        sharedRecords.filter(r => r.type === 'folder').map(r => r.folderId)
+      );
+
+      const visibleFolders = allFolders.filter(folder => {
+        if (folder.patientPhone === cleanPhone) return true;
+        if (sharedFolderIds.has(folder.id)) return true;
+        return false;
+      });
+
+      const sharedItemIds = new Set(
+        sharedRecords.filter(r => r.type === 'item').map(r => r.itemId)
+      );
+
+      const visibleStandaloneItems = allItems.filter(item => {
+        return sharedItemIds.has(item.id);
+      });
+
+      setSharedFolders(visibleFolders);
+      setSharedItems(visibleStandaloneItems);
+      setAllMediaItems(allItems);
+      setSharedLoading(false);
+    };
+
+    const unsubShared = onSnapshot(qShared, (snap) => {
+      sharedRecords = [];
+      snap.forEach(d => {
+        sharedRecords.push({ id: d.id, ...d.data() });
+      });
+      updateCombinedSharedMedia();
+    }, (err) => {
+      console.error("Error shared_media snapshot:", err);
+      setSharedLoading(false);
+    });
+
+    const unsubFolders = onSnapshot(qFolders, (snap) => {
+      allFolders = [];
+      snap.forEach(d => {
+        allFolders.push({ id: d.id, ...d.data() });
+      });
+      updateCombinedSharedMedia();
+    }, (err) => {
+      console.error("Error media_folders snapshot:", err);
+    });
+
+    const unsubItems = onSnapshot(qItems, (snap) => {
+      allItems = [];
+      snap.forEach(d => {
+        allItems.push({ id: d.id, ...d.data() });
+      });
+      updateCombinedSharedMedia();
+    }, (err) => {
+      console.error("Error media_items snapshot:", err);
+    });
+
+    return () => {
+      unsubShared();
+      unsubFolders();
+      unsubItems();
+    };
+  }, [user, userData]);
+
   const banners = [];
   if (homeBanner) {
     banners.push({ type: 'dynamic', uri: homeBanner });
@@ -447,12 +1012,13 @@ const HomeScreen = ({ navigation }) => {
     const updateState = () => {
       const combined = [...appointmentsList, ...clinicIntakesList];
 
-      // Filter and sort manually to find the closest future appointment
+      // Filter and sort manually to find the closest future appointment (excluding completed/cancelled)
       const futureList = combined.filter(item => {
         const appoDate = new Date(item.date);
         const today = new Date();
         today.setHours(0, 0, 0, 0);
-        return appoDate >= today;
+        const statusLower = item.status?.toLowerCase();
+        return appoDate >= today && statusLower !== 'completed' && statusLower !== 'cancelled';
       });
 
       futureList.sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -462,14 +1028,18 @@ const HomeScreen = ({ navigation }) => {
       } else {
         setUpcomingAppo(null);
       }
+
+      // Find any active payment request across all appointments/intakes
+      const paymentReq = combined.find(item => item.paymentRequested && item.paymentStatus === 'pending');
+      setActivePaymentRequest(paymentReq || null);
+
       setAppoLoading(false);
     };
 
     // 1. Listen to online appointments
     const qAppts = query(
       collection(db, 'appointments'),
-      where('patientId', '==', user.uid),
-      where('status', 'in', ['confirmed', 'pending', 'waiting', 'in-consultation'])
+      where('patientId', '==', user.uid)
     );
 
     unsubAppointments = onSnapshot(qAppts, (snapshot) => {
@@ -479,11 +1049,13 @@ const HomeScreen = ({ navigation }) => {
         return {
           id: doc.id,
           sourceType: 'online',
+          patientName: item.patientName || item.fullName || '',
+          phone: item.phone || item.patientPhone || '',
           doctorName: item.doctorName || 'General Doctor',
           specialty: item.specialty || 'Homeopathy Specialist',
           branchName: item.branchName || 'Clinic Branch',
           timeSlot: item.timeSlot || '10:00 AM',
-          status: item.status ? (item.status.charAt(0).toUpperCase() + item.status.slice(1)) : 'Pending',
+          status: (item.status === 'completed' || item.status === 'done') ? 'Completed' : (item.status ? (item.status.charAt(0).toUpperCase() + item.status.slice(1)) : 'Pending'),
           date: dateObj.toISOString(),
           formattedDate: dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
           doctorImage: item.doctorImage || '',
@@ -495,6 +1067,11 @@ const HomeScreen = ({ navigation }) => {
           splitCounterAmount: Number(item.splitCounterAmount) || 0,
           splitUpiAmount: Number(item.splitUpiAmount) || 0
         };
+      })
+      .filter(item => {
+        const statusLower = item.status?.toLowerCase();
+        const isCompletedOrCancelled = statusLower === 'completed' || statusLower === 'cancelled';
+        return !isCompletedOrCancelled || (item.paymentRequested && item.paymentStatus === 'pending');
       });
 
       // Trigger payment request notification if applicable
@@ -568,6 +1145,8 @@ const HomeScreen = ({ navigation }) => {
             return {
               id: doc.id,
               sourceType: 'clinic',
+              patientName: item.fullName || item.patientName || '',
+              phone: item.phone || item.patientPhone || '',
               doctorName: item.doctor ? (item.doctor.startsWith('Dr.') ? item.doctor.substring(3).trim() : item.doctor) : 'General Doctor',
               specialty: item.complaint || 'Homeopathy Specialist',
               branchName: item.branchName || 'Clinic Branch',
@@ -585,7 +1164,11 @@ const HomeScreen = ({ navigation }) => {
               splitUpiAmount: Number(item.splitUpiAmount) || 0
             };
           })
-          .filter(item => item.status !== 'Completed' && item.status !== 'Cancelled'); // Filter for upcoming
+          .filter(item => {
+            const statusLower = item.status?.toLowerCase();
+            const isCompletedOrCancelled = statusLower === 'completed' || statusLower === 'cancelled';
+            return !isCompletedOrCancelled || (item.paymentRequested && item.paymentStatus === 'pending');
+          });
 
         // Trigger payment request notification if applicable
         snapshot.docs.forEach(doc => {
@@ -674,7 +1257,7 @@ const HomeScreen = ({ navigation }) => {
   );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
@@ -695,9 +1278,20 @@ const HomeScreen = ({ navigation }) => {
             style={styles.logo}
             resizeMode="contain"
           />
-          <TouchableOpacity onPress={() => navigation.navigate('ProfileTab')}>
-            <Avatar.Icon size={44} icon={() => <User size={24} color={COLORS.secondary} />} style={{ backgroundColor: COLORS.primary + '20' }} />
-          </TouchableOpacity>
+          <View style={styles.headerActions}>
+            <TouchableOpacity 
+              style={styles.notificationBtn} 
+              onPress={() => navigation.navigate('Notifications')}
+            >
+              <Bell size={24} color={COLORS.secondary} />
+              {unreadNotifications > 0 && (
+                <Badge style={styles.notificationBadge}>{unreadNotifications}</Badge>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => navigation.navigate('ProfileTab')}>
+              <Avatar.Icon size={44} icon={() => <User size={24} color={COLORS.secondary} />} style={{ backgroundColor: COLORS.primary + '20' }} />
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* User Greeting */}
@@ -785,10 +1379,16 @@ const HomeScreen = ({ navigation }) => {
             color="#8b5cf6"
             onPress={() => navigation.navigate('BranchesList')}
           />
+          <QuickAccessItem
+            icon={HeartPulse}
+            label="Diet Plan"
+            color="#ec4899"
+            onPress={() => navigation.navigate('DietPlan')}
+          />
         </View>
 
         {/* Premium consultation fee request banner */}
-        {upcomingAppo && upcomingAppo.paymentRequested && upcomingAppo.paymentStatus === 'pending' && (
+        {activePaymentRequest && (
           <Surface style={styles.premiumPaymentCard} elevation={0}>
             <View style={styles.premiumPaymentContainer}>
               <View style={styles.premiumPaymentRow}>
@@ -798,10 +1398,10 @@ const HomeScreen = ({ navigation }) => {
                 <View style={styles.premiumPaymentTextContainer}>
                   <Text style={styles.premiumPaymentTitle}>Consultation Fee Pending</Text>
                   <Text style={styles.premiumPaymentDesc}>
-                    {upcomingAppo.paymentMethod === 'split' ? (
-                      `Split Payment: ₹${upcomingAppo.splitCounterAmount} paid via ${upcomingAppo.splitCounterMethod?.toUpperCase()} at counter. Spiritual Homeopathy - ${upcomingAppo.branchName || 'Main'} Branch requested remaining ₹${upcomingAppo.requestedAmount} via UPI.`
+                    {activePaymentRequest.paymentMethod === 'split' ? (
+                      `Split Payment: ₹${activePaymentRequest.splitCounterAmount} paid via ${activePaymentRequest.splitCounterMethod?.toUpperCase()} at counter. Spiritual Homeopathy - ${activePaymentRequest.branchName || 'Main'} Branch requested remaining ₹${activePaymentRequest.requestedAmount} via UPI.`
                     ) : (
-                      `Spiritual Homeopathy - ${upcomingAppo.branchName || 'Main'} Branch requested ₹${upcomingAppo.requestedAmount} for your consultation.`
+                      `Spiritual Homeopathy - ${activePaymentRequest.branchName || 'Main'} Branch requested ₹${activePaymentRequest.requestedAmount} for your consultation.`
                     )}
                   </Text>
                 </View>
@@ -810,7 +1410,7 @@ const HomeScreen = ({ navigation }) => {
                 <Text style={styles.premiumPaymentNote}>Pay online now to earn reward points & unlock coupons</Text>
                 <TouchableOpacity
                   style={styles.premiumPayButton}
-                  onPress={() => handleOpenAppPaySheet(upcomingAppo)}
+                  onPress={() => handleOpenAppPaySheet(activePaymentRequest)}
                 >
                   <Text style={styles.premiumPayButtonText}>Pay Now</Text>
                   <ChevronRight size={14} color="#ffffff" strokeWidth={3} />
@@ -841,15 +1441,19 @@ const HomeScreen = ({ navigation }) => {
               onPress={() => navigation.navigate('MyAppointments', { initialTab: 'Upcoming' })}
             >
               <View style={styles.appoMain}>
-                <Avatar.Image
-                  size={48}
-                  source={{ uri: upcomingAppo.doctorImage || 'https://images.unsplash.com/photo-1559839734-2b71f153678e?auto=format&fit=crop&q=80&w=150' }}
-                />
+                <View style={styles.patientAvatarBg}>
+                  <User size={18} color={COLORS.white} />
+                </View>
                 <View style={styles.appoInfo}>
-                  <Text style={styles.appoDoctor}>Dr. {upcomingAppo.doctorName}</Text>
-                  <Text style={styles.appoSpec}>{upcomingAppo.specialty || 'Homeopathic Physician'}</Text>
+                  <Text style={styles.appoDoctor}>{upcomingAppo.patientName || upcomingAppo.fullName || userData?.fullName || 'Patient'}</Text>
+                  <Text style={styles.patientPhoneText}>
+                    {upcomingAppo.phone || upcomingAppo.patientPhone || userData?.phone
+                      ? `+91 ${(upcomingAppo.phone || upcomingAppo.patientPhone || userData?.phone).replace(/^\+91/, '').replace(/\D/g, '').slice(-10)}`
+                      : 'N/A'
+                    }
+                  </Text>
                   <View style={styles.appoLoc}>
-                    <MapPin size={12} color="#64748b" />
+                    <MapPin size={10} color="#64748b" />
                     <Text style={styles.appoLocText} numberOfLines={1}>{upcomingAppo.branchName}</Text>
                   </View>
                 </View>
@@ -859,10 +1463,10 @@ const HomeScreen = ({ navigation }) => {
 
               <View style={styles.appoFooter}>
                 <View style={styles.appoDateTimeBox}>
-                  <Calendar size={13} color={COLORS.secondary} />
+                  <Calendar size={12} color={COLORS.primary} />
                   <Text style={styles.dtText}>{upcomingAppo.formattedDate}</Text>
                   <View style={styles.dtDot} />
-                  <Activity size={13} color={COLORS.secondary} />
+                  <Clock size={12} color={COLORS.primary} />
                   <Text style={styles.dtText}>{upcomingAppo.timeSlot || '10:00 AM'}</Text>
                 </View>
                 <View style={[styles.statusBadge, { backgroundColor: upcomingAppo.status?.toLowerCase() === 'confirmed' ? '#ecfdf5' : '#fffbeb' }]}>
@@ -927,7 +1531,7 @@ const HomeScreen = ({ navigation }) => {
             <Text style={styles.viewAll}>View All</Text>
           </TouchableOpacity>
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalScroll}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalScrollContent}>
           <TouchableOpacity activeOpacity={0.9} onPress={() => navigation.navigate('BranchesList')}>
             <HospitalCard
               name="SPH KPHB Branch"
@@ -974,127 +1578,286 @@ const HomeScreen = ({ navigation }) => {
           </View>
         </View>
 
-        {/* Social Media Buttons (Subscribe & Follow) */}
-        <View style={styles.socialFollowRow}>
+        {/* Sub-tab selection */}
+        <View style={styles.videoTabContainer}>
           <TouchableOpacity
-            style={[styles.socialFollowBtn, styles.ytFollowBtn]}
-            onPress={() => Linking.openURL('https://youtube.com/@spiritualhomeopathyhyderabad?si=s-l3MC4Vmvaffosf')}
-            activeOpacity={0.85}
+            style={[styles.videoTabBtn, activeVideoTab === 'public' && styles.videoActiveTabBtn]}
+            onPress={() => setActiveVideoTab('public')}
+            activeOpacity={0.8}
           >
-            <View style={styles.socialIconSquircleYt}>
-              <YoutubeIcon size={28} />
-            </View>
-            <View style={{ flex: 1, marginLeft: 10 }}>
-              <Text style={styles.socialFollowLabel}>Subscribe on</Text>
-              <Text style={styles.socialFollowBrandYt}>YouTube</Text>
-              <Text style={styles.socialFollowSub} numberOfLines={1}>Health tips & expert talks</Text>
-            </View>
-            <ChevronRight size={12} color="#94a3b8" />
+            <Text style={[styles.videoTabBtnText, activeVideoTab === 'public' && styles.videoActiveTabBtnText]}>
+              Public Videos
+            </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.socialFollowBtn, styles.igFollowBtn]}
-            onPress={() => Linking.openURL('https://www.instagram.com/spiritualhomeopathy?igsh=MTVtdHI5NmZkaDFxbw==')}
-            activeOpacity={0.85}
+            style={[styles.videoTabBtn, activeVideoTab === 'shared' && styles.videoActiveTabBtn]}
+            onPress={() => setActiveVideoTab('shared')}
+            activeOpacity={0.8}
           >
-            <View style={styles.socialIconSquircleIg}>
-              <InstagramIcon size={28} />
-            </View>
-            <View style={{ flex: 1, marginLeft: 10 }}>
-              <Text style={styles.socialFollowLabel}>Follow on</Text>
-              <Text style={styles.socialFollowBrandIg}>Instagram</Text>
-              <Text style={styles.socialFollowSub} numberOfLines={1}>Updates & wellness tips</Text>
-            </View>
-            <ChevronRight size={12} color="#94a3b8" />
+            <Text style={[styles.videoTabBtnText, activeVideoTab === 'shared' && styles.videoActiveTabBtnText]}>
+              Shared with Me
+            </Text>
           </TouchableOpacity>
         </View>
 
-        {videosLoading ? (
-          <ActivityIndicator color={COLORS.secondary} style={{ marginVertical: 30 }} />
-        ) : videos.length === 0 ? (
-          <Surface style={styles.emptyVideosCard}>
-            <View style={styles.emptyIconCircle}>
-              <Info size={20} color={COLORS.secondary} />
+        {activeVideoTab === 'public' ? (
+          <>
+            {/* Social Media Buttons (Subscribe & Follow) */}
+            <View style={styles.socialFollowRow}>
+              <TouchableOpacity
+                style={[styles.socialFollowBtn, styles.ytFollowBtn]}
+                onPress={() => Linking.openURL('https://youtube.com/@spiritualhomeopathyhyderabad?si=s-l3MC4Vmvaffosf')}
+                activeOpacity={0.85}
+              >
+                <View style={styles.socialIconSquircleYt}>
+                  <YoutubeIcon size={28} />
+                </View>
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text style={styles.socialFollowLabel}>Subscribe on</Text>
+                  <Text style={styles.socialFollowBrandYt}>YouTube</Text>
+                  <Text style={styles.socialFollowSub} numberOfLines={1}>Health tips & expert talks</Text>
+                </View>
+                <ChevronRight size={12} color="#94a3b8" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.socialFollowBtn, styles.igFollowBtn]}
+                onPress={() => Linking.openURL('https://www.instagram.com/spiritualhomeopathy?igsh=MTVtdHI5NmZkaDFxbw==')}
+                activeOpacity={0.85}
+              >
+                <View style={styles.socialIconSquircleIg}>
+                  <InstagramIcon size={28} />
+                </View>
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text style={styles.socialFollowLabel}>Follow on</Text>
+                  <Text style={styles.socialFollowBrandIg}>Instagram</Text>
+                  <Text style={styles.socialFollowSub} numberOfLines={1}>Updates & wellness tips</Text>
+                </View>
+                <ChevronRight size={12} color="#94a3b8" />
+              </TouchableOpacity>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.emptyVideosTitle}>Stay Tuned!</Text>
-              <Text style={styles.emptyVideosText}>We are preparing medical tips and clinic updates for you.</Text>
-            </View>
-          </Surface>
-        ) : (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.videosScroll}
-            snapToInterval={336}
-            decelerationRate="fast"
-          >
-            {videos.map((video, index) => {
-              const isYoutube = video.type === 'youtube';
-              const videoId = isYoutube ? getYoutubeVideoId(video.url) : null;
-              const thumbnailUrl = videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : null;
-              const showNewBadge = index === 0;
-              const duration = video.duration || (index % 2 === 0 ? '06:45' : '04:12');
 
-              return (
-                <TouchableOpacity
-                  key={video.id}
-                  activeOpacity={0.95}
-                  onPress={() => Linking.openURL(video.url)}
-                  style={styles.videoCardWrapper}
-                >
-                  <Surface style={styles.videoCard}>
-                    {isYoutube && thumbnailUrl ? (
-                      <View style={styles.videoThumbnailContainer}>
-                        <Image source={{ uri: thumbnailUrl }} style={styles.videoThumbnail} resizeMode="cover" />
-                        {showNewBadge && (
-                          <View style={styles.newVideoBadge}>
-                            <Text style={styles.newVideoBadgeText}>NEW VIDEO</Text>
-                          </View>
-                        )}
-                        <View style={styles.durationBadge}>
-                          <Text style={styles.durationBadgeText}>{duration}</Text>
-                        </View>
-                      </View>
-                    ) : (
-                      <View style={[styles.videoThumbnailContainer, styles.igGradientBg]}>
-                        <InstagramIcon size={40} color="rgba(255,255,255,0.85)" style={styles.igWatermark} />
-                        {showNewBadge && (
-                          <View style={styles.newVideoBadge}>
-                            <Text style={styles.newVideoBadgeText}>NEW VIDEO</Text>
-                          </View>
-                        )}
-                        <View style={styles.durationBadge}>
-                          <Text style={styles.durationBadgeText}>{duration}</Text>
-                        </View>
-                      </View>
-                    )}
+            {videosLoading ? (
+              <ActivityIndicator color={COLORS.secondary} style={{ marginVertical: 30 }} />
+            ) : videos.length === 0 ? (
+              <Surface style={styles.emptyVideosCard}>
+                <View style={styles.emptyIconCircle}>
+                  <Info size={20} color={COLORS.secondary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.emptyVideosTitle}>Stay Tuned!</Text>
+                  <Text style={styles.emptyVideosText}>We are preparing medical tips and clinic updates for you.</Text>
+                </View>
+              </Surface>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.videosScroll}
+                snapToInterval={336}
+                decelerationRate="fast"
+              >
+                {videos.map((video, index) => {
+                  const isYoutube = video.type === 'youtube';
+                  const videoId = isYoutube ? getYoutubeVideoId(video.url) : null;
+                  const thumbnailUrl = videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : null;
+                  const showNewBadge = index === 0;
+                  const duration = video.duration || (index % 2 === 0 ? '06:45' : '04:12');
 
-                    <View style={styles.videoDetails}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-                        {isYoutube ? (
-                          <Play size={10} color="#ff0000" fill="#ff0000" />
+                  return (
+                    <TouchableOpacity
+                      key={video.id}
+                      activeOpacity={0.95}
+                      onPress={() => Linking.openURL(video.url)}
+                      style={styles.videoCardWrapper}
+                    >
+                      <Surface style={styles.videoCard}>
+                        {isYoutube && thumbnailUrl ? (
+                          <View style={styles.videoThumbnailContainer}>
+                            <Image source={{ uri: thumbnailUrl }} style={styles.videoThumbnail} resizeMode="cover" />
+                            {showNewBadge && (
+                              <View style={styles.newVideoBadge}>
+                                <Text style={styles.newVideoBadgeText}>NEW VIDEO</Text>
+                              </View>
+                            )}
+                            <View style={styles.durationBadge}>
+                              <Text style={styles.durationBadgeText}>{duration}</Text>
+                            </View>
+                          </View>
                         ) : (
-                          <InstagramIcon size={11} color="#db2777" />
+                          <View style={[styles.videoThumbnailContainer, styles.igGradientBg]}>
+                            <InstagramIcon size={40} color="rgba(255,255,255,0.85)" style={styles.igWatermark} />
+                            {showNewBadge && (
+                              <View style={styles.newVideoBadge}>
+                                <Text style={styles.newVideoBadgeText}>NEW VIDEO</Text>
+                              </View>
+                            )}
+                            <View style={styles.durationBadge}>
+                              <Text style={styles.durationBadgeText}>{duration}</Text>
+                            </View>
+                          </View>
                         )}
-                        <Text style={{ fontSize: 10, fontWeight: '800', color: isYoutube ? '#ff0000' : '#db2777', letterSpacing: 0.5 }}>
-                          {isYoutube ? 'YOUTUBE' : 'INSTAGRAM'}
-                        </Text>
-                      </View>
-                      <Text style={styles.videoCardTitle} numberOfLines={2}>
-                        {video.title}
-                      </Text>
-                      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 10 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                          <Text style={{ fontSize: 11, fontWeight: '800', color: '#10b981' }}>Watch Now</Text>
-                          <ChevronRight size={12} color="#10b981" />
+
+                        <View style={styles.videoDetails}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                            {isYoutube ? (
+                              <Play size={10} color="#ff0000" fill="#ff0000" />
+                            ) : (
+                              <InstagramIcon size={11} color="#db2777" />
+                            )}
+                            <Text style={{ fontSize: 10, fontWeight: '800', color: isYoutube ? '#ff0000' : '#db2777', letterSpacing: 0.5 }}>
+                              {isYoutube ? 'YOUTUBE' : 'INSTAGRAM'}
+                            </Text>
+                          </View>
+                          <Text style={styles.videoCardTitle} numberOfLines={2}>
+                            {video.title}
+                          </Text>
+                          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 10 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                              <Text style={{ fontSize: 11, fontWeight: '800', color: '#10b981' }}>Watch Now</Text>
+                              <ChevronRight size={12} color="#10b981" />
+                            </View>
+                          </View>
                         </View>
-                      </View>
+                      </Surface>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </>
+        ) : (
+          // Shared with Me View
+          <View style={{ paddingHorizontal: 16, marginBottom: 20 }}>
+            {sharedLoading ? (
+              <ActivityIndicator color={COLORS.secondary} style={{ marginVertical: 30 }} />
+            ) : sharedFolders.length === 0 && sharedItems.length === 0 ? (
+              <Surface style={styles.emptyVideosCard}>
+                <View style={styles.emptyIconCircle}>
+                  <Folder size={20} color={COLORS.secondary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.emptyVideosTitle}>No Shared Media Yet</Text>
+                  <Text style={styles.emptyVideosText}>Videos and images shared by your clinic's reception will appear here.</Text>
+                </View>
+              </Surface>
+            ) : (
+              <View style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {sharedFolders.map((folder) => {
+                  const isExpanded = expandedFolder === folder.id;
+                  const folderItems = allMediaItems.filter(item => {
+                    if (item.folderId !== folder.id) return false;
+                    if (folder.patientPhone) {
+                      return item.sharedWithApp === true;
+                    }
+                    return true;
+                  });
+
+                  return (
+                    <View key={folder.id} style={styles.sharedFolderContainer}>
+                      <TouchableOpacity
+                        style={styles.sharedFolderHeader}
+                        onPress={() => setExpandedFolder(isExpanded ? null : folder.id)}
+                        activeOpacity={0.8}
+                      >
+                        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                          <View style={styles.folderIconBg}>
+                            <FolderOpen size={20} color={COLORS.secondary} />
+                          </View>
+                          <View style={{ flex: 1, marginLeft: 12 }}>
+                            <Text style={styles.sharedFolderName}>{folder.name}</Text>
+                            <Text style={styles.sharedFolderSub}>
+                              {folder.patientPhone ? 'Private Patient Folder' : 'Educational Folder'} • {folderItems.length} {folderItems.length === 1 ? 'file' : 'files'}
+                            </Text>
+                          </View>
+                        </View>
+                        <ChevronRight
+                          size={18}
+                          color="#94a3b8"
+                          style={{
+                            transform: [{ rotate: isExpanded ? '90deg' : '0deg' }],
+                          }}
+                        />
+                      </TouchableOpacity>
+
+                      {isExpanded && (
+                        <View style={styles.sharedFolderItemsList}>
+                          {folderItems.length === 0 ? (
+                            <Text style={styles.noItemsText}>This folder is empty.</Text>
+                          ) : (
+                            folderItems.map((item) => (
+                              <TouchableOpacity
+                                key={item.id}
+                                style={styles.sharedItemRow}
+                                onPress={() => Linking.openURL(item.url)}
+                                activeOpacity={0.7}
+                              >
+                                <View style={styles.itemIconBg}>
+                                  {item.type === 'video' ? (
+                                    <FileVideo size={16} color={COLORS.secondary} />
+                                  ) : (
+                                    <ImageIcon size={16} color="#10b981" />
+                                  )}
+                                </View>
+                                <View style={{ flex: 1, marginLeft: 10 }}>
+                                  <Text style={styles.sharedItemTitle} numberOfLines={1}>
+                                    {item.title}
+                                  </Text>
+                                  <Text style={styles.sharedItemType}>
+                                    {item.type.toUpperCase()} • Direct Upload
+                                  </Text>
+                                </View>
+                                <View style={styles.watchNowBadge}>
+                                  <Text style={styles.watchNowBadgeText}>
+                                    {item.type === 'video' ? 'Play' : 'View'}
+                                  </Text>
+                                </View>
+                              </TouchableOpacity>
+                            ))
+                          )}
+                        </View>
+                      )}
                     </View>
-                  </Surface>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+                  );
+                })}
+
+                {/* Standalone shared files section */}
+                {sharedItems.length > 0 && (
+                  <View style={{ marginTop: 8 }}>
+                    <Text style={styles.sectionSubHeading}>Individual Shared Files</Text>
+                    {sharedItems.map((item) => (
+                      <TouchableOpacity
+                        key={item.id}
+                        style={styles.sharedItemRow}
+                        onPress={() => Linking.openURL(item.url)}
+                        activeOpacity={0.7}
+                      >
+                        <View style={styles.itemIconBg}>
+                          {item.type === 'video' ? (
+                            <FileVideo size={16} color={COLORS.secondary} />
+                          ) : (
+                            <ImageIcon size={16} color="#10b981" />
+                          )}
+                        </View>
+                        <View style={{ flex: 1, marginLeft: 10 }}>
+                          <Text style={styles.sharedItemTitle} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={styles.sharedItemType}>
+                            {item.type.toUpperCase()} • Shared File
+                          </Text>
+                        </View>
+                        <View style={styles.watchNowBadge}>
+                          <Text style={styles.watchNowBadgeText}>
+                            {item.type === 'video' ? 'Play' : 'View'}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
         )}
 
       </ScrollView>
@@ -1140,6 +1903,13 @@ const HomeScreen = ({ navigation }) => {
                   </View>
                 )}
                 
+                <TouchableOpacity
+                  style={[styles.paySuccessDoneBtn, { backgroundColor: COLORS.secondary, marginBottom: 8 }]}
+                  onPress={() => handleShareInvoicePDF(apptForPayment, paymentSuccessData)}
+                >
+                  <Text style={styles.paySuccessDoneText}>Share Receipt (PDF)</Text>
+                </TouchableOpacity>
+
                 <TouchableOpacity
                   style={styles.paySuccessDoneBtn}
                   onPress={() => setPayModalVisible(false)}
@@ -1223,6 +1993,132 @@ const HomeScreen = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
+  videoTabContainer: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginBottom: 16,
+    backgroundColor: '#f1f5f9',
+    borderRadius: 10,
+    padding: 4,
+  },
+  videoTabBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+  },
+  videoTabBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#64748b',
+  },
+  videoActiveTabBtn: {
+    backgroundColor: '#ffffff',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  videoActiveTabBtnText: {
+    color: '#0f172a',
+  },
+  sharedFolderContainer: {
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    overflow: 'hidden',
+    elevation: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+  },
+  sharedFolderHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    backgroundColor: '#ffffff',
+  },
+  folderIconBg: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    backgroundColor: '#eff6ff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sharedFolderName: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  sharedFolderSub: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 2,
+  },
+  sharedFolderItemsList: {
+    padding: 12,
+    backgroundColor: '#f8fafc',
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+    gap: 8,
+  },
+  noItemsText: {
+    fontSize: 12,
+    color: '#94a3b8',
+    textAlign: 'center',
+    paddingVertical: 8,
+    fontStyle: 'italic',
+  },
+  sharedItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    padding: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  itemIconBg: {
+    width: 32,
+    height: 32,
+    borderRadius: 6,
+    backgroundColor: '#f1f5f9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sharedItemTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  sharedItemType: {
+    fontSize: 10,
+    color: '#64748b',
+    marginTop: 1,
+  },
+  watchNowBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: '#e6f4ea',
+  },
+  watchNowBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#137333',
+  },
+  sectionSubHeading: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#1e293b',
+    marginTop: 12,
+    marginBottom: 8,
+  },
   container: { flex: 1, backgroundColor: '#fcfdfe' },
   scrollContent: { paddingBottom: 20 },
   topHeader: {
@@ -1232,6 +2128,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 10,
     paddingBottom: 5,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  notificationBtn: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
+    padding: 6,
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    backgroundColor: '#ef4444',
+    color: '#ffffff',
+    fontSize: 9,
+    fontWeight: '800',
   },
   logo: { width: 140, height: 50 },
   greetingContainer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, marginTop: 10 },
@@ -1291,39 +2207,53 @@ const styles = StyleSheet.create({
   viewAll: { fontSize: 13, fontWeight: '700', color: COLORS.secondary },
   quickAccessGrid: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 20 },
   quickAccessItem: { alignItems: 'center', width: '22%' },
-  quickIconContainer: { width: 60, height: 60, borderRadius: 18, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center', marginBottom: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08, shadowRadius: 8, elevation: 3, borderWidth: 1.5, borderColor: '#f1f5f9' },
+  quickIconContainer: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center', marginBottom: 8 },
   quickLabel: { fontSize: 11, color: '#1e293b', textAlign: 'center', fontWeight: '700', lineHeight: 14 },
   appointmentCard: {
     marginHorizontal: 20,
-    padding: 16,
-    borderRadius: 24,
+    padding: 10,
+    borderRadius: 14,
     backgroundColor: COLORS.white,
-    elevation: 3,
+    elevation: 2,
     shadowColor: '#000',
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.04,
     shadowRadius: 10,
     borderWidth: 1,
     borderColor: '#f1f5f9'
   },
   appoMain: { flexDirection: 'row', alignItems: 'center' },
-  appoInfo: { marginLeft: 16, flex: 1 },
-  appoDoctor: { fontSize: 16, fontWeight: '800', color: '#1e293b' },
+  appoInfo: { marginLeft: 12, flex: 1 },
+  appoDoctor: { fontSize: 14, fontWeight: '800', color: '#1e293b' },
   appoSpec: { fontSize: 12, color: COLORS.secondary, fontWeight: '700', marginTop: 2 },
-  appoLoc: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
-  appoLocText: { fontSize: 11, color: '#64748b', marginLeft: 4, fontWeight: '500' },
-  appoDivider: { height: 1, backgroundColor: '#f1f5f9', marginVertical: 12 },
+  appoLoc: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
+  appoLocText: { fontSize: 10, color: '#64748b', marginLeft: 4, fontWeight: '500' },
+  appoDivider: { height: 1, backgroundColor: '#f1f5f9', marginVertical: 8 },
   appoFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   appoDateTimeBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
-    borderRadius: 12,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    gap: 8
+    backgroundColor: '#f1f5f9',
+    borderRadius: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    gap: 6
   },
   dtText: { fontSize: 11, fontWeight: '700', color: '#334155' },
   dtDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#cbd5e1' },
+  patientPhoneText: {
+    fontSize: 11,
+    color: '#64748b',
+    fontWeight: '500',
+    marginTop: 1,
+  },
+  patientAvatarBg: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1335,6 +2265,11 @@ const styles = StyleSheet.create({
   statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#10b981', marginRight: 6 },
   statusText: { fontSize: 10, fontWeight: '800', color: '#10b981', textTransform: 'uppercase' },
   horizontalScroll: { paddingLeft: 20 },
+  horizontalScrollContent: {
+    paddingLeft: 20,
+    paddingRight: 4,
+    paddingBottom: 12,
+  },
   specialtyScrollContent: { paddingLeft: 20, paddingRight: 20, paddingBottom: 10 },
   specialtyCard: { width: 130, padding: 16, borderRadius: 20, backgroundColor: COLORS.white, marginRight: 16, elevation: 1, alignItems: 'center' },
   specialtyIconContainer: { width: 48, height: 48, borderRadius: 12, backgroundColor: '#f8fafc', justifyContent: 'center', alignItems: 'center', marginBottom: 12 },

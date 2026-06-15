@@ -9,6 +9,7 @@ import { doc, setDoc, getDoc, collection, query, where, getDocs } from 'firebase
 import { ArrowLeft } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import FirebaseRecaptchaModal from '../components/FirebaseRecaptchaModal';
+import { scheduleLoginSuccessNotification } from '../utils/notificationHelper';
 
 const LoginScreen = ({ navigation, route }) => {
   const modeParam = route.params?.initialMode;
@@ -130,10 +131,16 @@ const LoginScreen = ({ navigation, route }) => {
           role: 'patient',
           createdAt: new Date().toISOString()
         });
+        try {
+          await scheduleLoginSuccessNotification(name);
+        } catch (notifErr) {
+          console.warn('Login notification error:', notifErr);
+        }
       } else {
         // Existing Patient Login: check if patients/{user.uid} exists
         const userRef = doc(db, 'patients', user.uid);
         const userSnap = await getDoc(userRef);
+        let patientName = 'Patient';
         if (!userSnap.exists()) {
           const cleanPhone = phone.replace(/\D/g, '').slice(-10);
           const q = query(collection(db, 'patients'), where('phone', '==', cleanPhone));
@@ -143,9 +150,10 @@ const LoginScreen = ({ navigation, route }) => {
           if (!querySnapshot.empty) {
             existingData = querySnapshot.docs[0].data();
           }
+          patientName = existingData.fullName || existingData.name || 'Patient';
 
           await setDoc(userRef, {
-            fullName: existingData.fullName || existingData.name || 'Patient',
+            fullName: patientName,
             email: existingData.email || '',
             phone: cleanPhone,
             location: existingData.location || '',
@@ -155,6 +163,13 @@ const LoginScreen = ({ navigation, route }) => {
             role: 'patient',
             createdAt: existingData.createdAt || new Date().toISOString()
           });
+        } else {
+          patientName = userSnap.data().fullName || 'Patient';
+        }
+        try {
+          await scheduleLoginSuccessNotification(patientName);
+        } catch (notifErr) {
+          console.warn('Login notification error:', notifErr);
         }
       }
     } catch (err) {

@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
-import { LogBox } from 'react-native';
+import { LogBox, TouchableOpacity, Platform, View, TouchableWithoutFeedback, AppState } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 LogBox.ignoreLogs([
@@ -72,6 +72,8 @@ import AuthChoice from './src/screens/AuthChoice';
 import PaymentHistory from './src/screens/PaymentHistory';
 import WalletDetails from './src/screens/WalletDetails';
 import MedicineFormView from './src/screens/MedicineFormView';
+import Notifications from './src/screens/Notifications';
+import DietPlan from './src/screens/DietPlan';
 const Stack = createStackNavigator();
 const Tab = createBottomTabNavigator();
 
@@ -85,62 +87,83 @@ const theme = {
   },
 };
 
-const MainTabs = () => (
-  <Tab.Navigator
-    screenOptions={{
-      headerShown: false,
-      tabBarStyle: {
-        height: 75,
-        paddingBottom: 15,
-        paddingTop: 10,
-        backgroundColor: COLORS.white,
-        borderTopWidth: 1,
-        borderTopColor: '#f1f5f9',
-        elevation: 20,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -4 },
-        shadowOpacity: 0.1,
-        shadowRadius: 10,
-      },
-      tabBarActiveTintColor: COLORS.secondary,
-      tabBarInactiveTintColor: '#64748b',
-      tabBarLabelStyle: { fontSize: 11, fontWeight: '700', marginTop: 4 },
-    }}
-  >
-    <Tab.Screen
-      name="HomeTab"
-      component={HomeScreen}
-      options={{
-        tabBarLabel: 'Home',
-        tabBarIcon: ({ color }) => <Home size={24} color={color} />
+const MainTabs = () => {
+  const insets = useSafeAreaInsets();
+  return (
+    <Tab.Navigator
+      screenOptions={{
+        headerShown: false,
+        tabBarStyle: {
+          height: 60 + (insets.bottom > 0 ? insets.bottom : 10),
+          paddingBottom: insets.bottom > 0 ? insets.bottom : 10,
+          paddingTop: 10,
+          backgroundColor: COLORS.white,
+          borderTopWidth: 0,
+          elevation: 8,
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: -3 },
+          shadowOpacity: 0.08,
+          shadowRadius: 8,
+        },
+        tabBarActiveTintColor: COLORS.secondary,
+        tabBarInactiveTintColor: '#64748b',
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '700', marginTop: 4 },
+        tabBarActiveBackgroundColor: 'transparent',
+        tabBarInactiveBackgroundColor: 'transparent',
+        tabBarItemStyle: {
+          backgroundColor: 'transparent',
+        },
+        tabBarActiveIndicatorStyle: {
+          backgroundColor: 'transparent',
+          display: 'none',
+        },
+        tabBarButton: (props) => (
+          <TouchableWithoutFeedback
+            onPress={props.onPress}
+            onLongPress={props.onLongPress}
+          >
+            <View style={props.style}>
+              {props.children}
+            </View>
+          </TouchableWithoutFeedback>
+        ),
       }}
-    />
-    <Tab.Screen
-      name="DoctorsTab"
-      component={DoctorsList}
-      options={{
-        tabBarLabel: 'Doctors',
-        tabBarIcon: ({ color }) => <Stethoscope size={24} color={color} />
-      }}
-    />
-    <Tab.Screen
-      name="AppointmentsTab"
-      component={BookAppointment}
-      options={{
-        tabBarLabel: 'Appointments',
-        tabBarIcon: ({ color }) => <Calendar size={24} color={color} />
-      }}
-    />
-    <Tab.Screen
-      name="ProfileTab"
-      component={ProfileScreen}
-      options={{
-        tabBarLabel: 'Profile',
-        tabBarIcon: ({ color }) => <UserIcon size={24} color={color} />
-      }}
-    />
-  </Tab.Navigator>
-);
+    >
+      <Tab.Screen
+        name="HomeTab"
+        component={HomeScreen}
+        options={{
+          tabBarLabel: 'Home',
+          tabBarIcon: ({ color }) => <Home size={24} color={color} />
+        }}
+      />
+      <Tab.Screen
+        name="DoctorsTab"
+        component={DoctorsList}
+        options={{
+          tabBarLabel: 'Doctors',
+          tabBarIcon: ({ color }) => <Stethoscope size={24} color={color} />
+        }}
+      />
+      <Tab.Screen
+        name="AppointmentsTab"
+        component={BookAppointment}
+        options={{
+          tabBarLabel: 'Appointments',
+          tabBarIcon: ({ color }) => <Calendar size={24} color={color} />
+        }}
+      />
+      <Tab.Screen
+        name="ProfileTab"
+        component={ProfileScreen}
+        options={{
+          tabBarLabel: 'Profile',
+          tabBarIcon: ({ color }) => <UserIcon size={24} color={color} />
+        }}
+      />
+    </Tab.Navigator>
+  );
+};
 
 const Navigation = () => {
   const { user, loading } = useAuth();
@@ -184,6 +207,8 @@ const Navigation = () => {
           <Stack.Screen name="PaymentHistory" component={PaymentHistory} />
           <Stack.Screen name="WalletDetails" component={WalletDetails} />
           <Stack.Screen name="MedicineFormView" component={MedicineFormView} />
+          <Stack.Screen name="Notifications" component={Notifications} />
+          <Stack.Screen name="DietPlan" component={DietPlan} />
         </>
       )}
     </Stack.Navigator>
@@ -193,6 +218,16 @@ const Navigation = () => {
 export default function App() {
   useEffect(() => {
     registerForPushNotificationsAsync();
+
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        registerForPushNotificationsAsync();
+      }
+    });
+
+    return () => {
+      subscription.remove();
+    };
   }, []);
 
   return (

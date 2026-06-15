@@ -7,7 +7,7 @@ import {
   User, Phone, Mail, Calendar, Edit3, Camera, 
   Bell, ChevronLeft, ChevronRight, LayoutGrid, 
   History, FileHeart, CreditCard, ShieldCheck, 
-  MapPin, HelpCircle, Info, LogOut, FileText, Coins 
+  MapPin, HelpCircle, Info, LogOut, FileText, Coins, HeartPulse 
 } from 'lucide-react-native';
 import { auth, db } from '../firebase';
 import { doc, updateDoc, onSnapshot } from 'firebase/firestore';
@@ -86,7 +86,7 @@ const ProfileScreen = ({ navigation }) => {
   );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       {/* Custom Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => navigation.goBack()}>
@@ -143,7 +143,7 @@ const ProfileScreen = ({ navigation }) => {
 
         {/* Quick Access */}
         <Text style={styles.sectionTitle}>Quick Access</Text>
-        <Surface style={styles.quickAccessCard}>
+        <View style={styles.quickAccessCard}>
           <QuickAccessItem 
             icon={LayoutGrid} 
             label="Appointments" 
@@ -168,7 +168,7 @@ const ProfileScreen = ({ navigation }) => {
             color="#f59e0b" 
             onPress={() => navigation.navigate('WalletDetails')}
           />
-        </Surface>
+        </View>
 
         {/* Account Settings */}
         <Text style={styles.sectionTitle}>Account Settings</Text>
@@ -186,6 +186,13 @@ const ProfileScreen = ({ navigation }) => {
             subtitle={`View coupons & ${rewardPoints} points`} 
             color="#f59e0b" 
             onPress={() => navigation.navigate('WalletDetails')} 
+          />
+          <SettingItem 
+            icon={HeartPulse} 
+            title="Diet Plan" 
+            subtitle="View your customized diet plans" 
+            color="#ec4899" 
+            onPress={() => navigation.navigate('DietPlan')} 
           />
           <SettingItem 
             icon={FileText} 
@@ -206,7 +213,7 @@ const ProfileScreen = ({ navigation }) => {
             title="Notifications" 
             subtitle="Manage notification preferences" 
             color="#f59e0b" 
-            onPress={() => {}} 
+            onPress={() => navigation.navigate('Notifications')} 
           />
           <SettingItem 
             icon={MapPin} 
@@ -342,14 +349,8 @@ const styles = StyleSheet.create({
   quickAccessCard: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    padding: 20,
-    borderRadius: 24,
-    backgroundColor: COLORS.white,
+    paddingHorizontal: 8,
     marginBottom: 24,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowRadius: 15,
   },
   quickAccessItem: { alignItems: 'center', width: '22%' },
   quickIconContainer: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center', marginBottom: 8 },
