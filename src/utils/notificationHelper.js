@@ -1,8 +1,20 @@
-import { Platform, Linking } from 'react-native';
+import { Platform, Linking, NativeModules } from 'react-native';
 import Constants from 'expo-constants';
 
-// ─── FALLBACK ENUMS ────────────────────────────────────────────────────────────
-export const AndroidImportance = {
+let ExpoNotifications = null;
+try {
+  // Expo SDK 53+ removed expo-notifications from Expo Go. We must check if the native module exists
+  // before requiring the library, otherwise it will crash looking for NativeModules.
+  if (NativeModules.ExpoTopicSubscriptionModule || NativeModules.ExpoPushTokenManager) {
+    ExpoNotifications = require('expo-notifications');
+  } else {
+    console.log('[notificationHelper] Native modules for expo-notifications not found. Skipping.');
+  }
+} catch (e) {
+  console.log('[notificationHelper] Skipped loading expo-notifications');
+}
+
+export const AndroidImportance = ExpoNotifications?.AndroidImportance || {
   UNKNOWN: 0,
   UNSPECIFIED: -1000,
   NONE: 0,
@@ -12,8 +24,7 @@ export const AndroidImportance = {
   HIGH: 4,
   MAX: 5,
 };
-
-export const AndroidNotificationPriority = {
+export const AndroidNotificationPriority = ExpoNotifications?.AndroidNotificationPriority || {
   MIN: 'min',
   LOW: 'low',
   DEFAULT: 'default',
@@ -21,33 +32,14 @@ export const AndroidNotificationPriority = {
   MAX: 'max',
 };
 
-
-// ─── SAFE NOTIFICATIONS LOADER ─────────────────────────────────────────────────
-export let Notifications;
-try {
-  Notifications = require('expo-notifications');
-} catch (error) {
-  console.log('[notificationHelper] Native expo-notifications not loaded, using fallback mock module:', error.message);
-  Notifications = {
-    isFallback: true,
-    setNotificationHandler: () => {},
-    getPermissionsAsync: async () => ({ status: 'undetermined' }),
-    requestPermissionsAsync: async () => ({ status: 'undetermined' }),
-    setNotificationChannelAsync: async () => {},
-    scheduleNotificationAsync: async () => {},
-    getExpoPushTokenAsync: async () => ({ data: null }),
-    getAllScheduledNotificationsAsync: async () => [],
-    cancelScheduledNotificationAsync: async () => {},
-    cancelAllScheduledNotificationsAsync: async () => {},
-  };
-}
-
-if (Notifications && Notifications.AndroidImportance) {
-  Object.assign(AndroidImportance, Notifications.AndroidImportance);
-}
-if (Notifications && Notifications.AndroidNotificationPriority) {
-  Object.assign(AndroidNotificationPriority, Notifications.AndroidNotificationPriority);
-}
+export const Notifications = ExpoNotifications || {
+  setNotificationHandler: () => {},
+  getPermissionsAsync: async () => ({ status: 'granted' }),
+  requestPermissionsAsync: async () => ({ status: 'granted' }),
+  getExpoPushTokenAsync: async () => ({ data: null }),
+  scheduleNotificationAsync: async () => {},
+  setNotificationChannelAsync: async () => {},
+};
 
 try {
   Notifications.setNotificationHandler({
@@ -99,11 +91,6 @@ export async function registerForPushNotificationsAsync() {
   if (Platform.OS === 'web') return null;
   try {
     await setupNotificationChannels();
-    
-    if (Notifications.isFallback) {
-      console.log('[notificationHelper] Safe loader fallback: skipping push token fetch');
-      return null;
-    }
 
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
@@ -123,7 +110,7 @@ export async function registerForPushNotificationsAsync() {
             { text: 'Open Settings', onPress: () => Linking.openSettings() }
           ]
         );
-      } catch (err) {}
+      } catch (err) { }
       return null;
     }
 
@@ -136,10 +123,22 @@ export async function registerForPushNotificationsAsync() {
       return null;
     }
 
+    // Expo SDK 53+ removed remote push notifications from Expo Go
+    // We must skip fetching the token if running inside Expo Go to prevent a crash
+    if (Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient') {
+      console.log('[notificationHelper] Running in Expo Go, skipping remote push token fetch');
+      return null;
+    }
+
     const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
     return tokenData.data;
   } catch (error) {
-    console.warn('[notificationHelper] Permission/token fetch error:', error);
+    // If running in Expo Go SDK 53+, this specific error is thrown. We can safely ignore it.
+    if (error?.message?.includes('Expo Go')) {
+      console.log('[notificationHelper] Running in Expo Go, skipping remote push token fetch.');
+      return null;
+    }
+    console.log('[notificationHelper] Permission/token fetch error:', error?.message || error);
     return null;
   }
 }

@@ -48,7 +48,16 @@ const SelectDoctor = ({ navigation, route }) => {
         where('role', '==', 'doctor')
       );
       const querySnapshot = await getDocs(q);
-      const data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const data = querySnapshot.docs.map(doc => {
+        const u = doc.data();
+        let docName = u.name || '';
+        if (docName && !docName.match(/^dr\./i) && !docName.match(/^dr\s/i)) {
+          docName = 'Dr. ' + docName;
+        } else if (docName && docName.match(/^dr\s/i)) {
+          docName = 'Dr. ' + docName.substring(3);
+        }
+        return { id: doc.id, ...u, name: docName };
+      });
       
       const normSelected = normalizeBranch(branch?.id || branch?.name);
       

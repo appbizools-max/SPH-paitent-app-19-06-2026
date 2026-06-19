@@ -76,7 +76,9 @@ const PaymentHistory = ({ navigation }) => {
             <CreditCard size={24} color={COLORS.secondary} />
           </View>
           <View style={styles.headerInfo}>
-            <Text style={styles.doctorName}>Dr. {item.doctorName || 'Homeopathy Specialist'}</Text>
+            <Text style={styles.doctorName}>
+              {item.doctorName ? (item.doctorName.startsWith('Dr.') || item.doctorName.startsWith('Dr ') ? item.doctorName : `Dr. ${item.doctorName}`) : 'Dr. Homeopathy Specialist'}
+            </Text>
             <Text style={styles.paymentDate}>{item.formattedDate} • {item.timeSlot}</Text>
           </View>
           <View style={styles.amountCol}>
@@ -175,7 +177,9 @@ const PaymentHistory = ({ navigation }) => {
                   
                   <View style={styles.receiptRow}>
                     <Text style={styles.receiptLabel}>Consulting Doctor</Text>
-                    <Text style={styles.receiptVal}>Dr. {selectedPayment.doctorName}</Text>
+                    <Text style={styles.receiptVal}>
+                      {selectedPayment.doctorName ? (selectedPayment.doctorName.startsWith('Dr.') || selectedPayment.doctorName.startsWith('Dr ') ? selectedPayment.doctorName : `Dr. ${selectedPayment.doctorName}`) : ''}
+                    </Text>
                   </View>
                   <View style={styles.receiptRow}>
                     <Text style={styles.receiptLabel}>SPH Clinic Branch</Text>

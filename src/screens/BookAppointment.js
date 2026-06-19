@@ -4,7 +4,7 @@ import { Text, Surface, TextInput, Button, Avatar, RadioButton, IconButton, Badg
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../constants/theme';
 import { db, auth } from '../firebase';
-import { collection, getDocs, query, where, addDoc, serverTimestamp, deleteDoc, doc } from 'firebase/firestore';
+import { collection, getDocs, query, where, addDoc, updateDoc, serverTimestamp, deleteDoc, doc } from 'firebase/firestore';
 import { generateRegistrationId } from '../utils/idGenerator';
 import {
   User, Phone, Mail, Megaphone, BookOpen,
@@ -25,10 +25,10 @@ const DOCTOR_SCHEDULES = {
     branches: ['KPHB', 'Chandnagar', 'Nallagandla'],
     timings: [
       { branch: 'KPHB', dayOfWeek: [1, 3, 5, 6], intervals: [['12:30', '14:00'], ['17:00', '19:00']] }, // Mon, Wed, Fri, Sat
-      { branch: 'Chandnagar', dayOfWeek: [1, 3, 5, 6], intervals: [['10:00', '12:00'], ['20:00', '22:30']] }, // Mon, Wed, Fri, Sat
+      { branch: 'Chandnagar', dayOfWeek: [1, 3, 5, 6], intervals: [['10:00', '12:00'], ['19:30', '21:00']] }, // Mon, Wed, Fri, Sat
       { branch: 'Chandnagar', dayOfWeek: [0], intervals: [['11:00', '13:00']] }, // Sun
-      { branch: 'Nallagandla', dayOfWeek: [4], intervals: [['11:00', '14:00'], ['18:00', '22:00']] }, // Thu
-      { branch: 'Nallagandla', dayOfWeek: [0], intervals: [['18:00', '23:00']] } // Sun
+      { branch: 'Nallagandla', dayOfWeek: [4], intervals: [['11:00', '13:00'], ['18:00', '20:00']] }, // Thu
+      { branch: 'Nallagandla', dayOfWeek: [0], intervals: [['18:00', '20:00']] } // Sun
     ]
   },
   '2': {
@@ -144,7 +144,12 @@ const isSlotBlockedByNoShow = (slotTimeStr, dateString, noShows) => {
 
 const normalizeBranchName = (name) => {
   if (!name) return '';
-  return name.toLowerCase().replace(/\s*branch\s*/i, '').replace(/[^a-z0-9]/g, '').trim();
+  const str = name.toLowerCase().replace(/\s*branch\s*/i, '').replace(/[^a-z0-9]/g, '').trim();
+  if (str.includes('kphb')) return 'kphb';
+  if (str.includes('chnr') || str.includes('chandanagar') || str.includes('chandnagar')) return 'chandnagar';
+  if (str.includes('dsnr') || str.includes('dilsukhnagar') || str.includes('dilshuknagar')) return 'dilsukhnagar';
+  if (str.includes('nallagandla')) return 'nallagandla';
+  return str;
 };
 
 const BookAppointment = ({ route, navigation }) => {
@@ -282,7 +287,8 @@ const BookAppointment = ({ route, navigation }) => {
           ...prev,
           patientName: defaultProfile.name,
           phone: defaultProfile.phone,
-          email: defaultProfile.email
+          email: defaultProfile.email,
+          subject: defaultProfile.subject || defaultProfile.disease || ''
         }));
         setShowForm(false);
       } else {
@@ -328,7 +334,8 @@ const BookAppointment = ({ route, navigation }) => {
         ...prev,
         patientName: defaultProfile.name,
         phone: defaultProfile.phone,
-        email: defaultProfile.email
+        email: defaultProfile.email,
+        subject: defaultProfile.subject || defaultProfile.disease || ''
       }));
       setShowForm(false);
     } else {
@@ -351,7 +358,8 @@ const BookAppointment = ({ route, navigation }) => {
       ...prev,
       patientName: profile.name,
       phone: profile.phone,
-      email: profile.email
+      email: profile.email,
+      subject: profile.subject || profile.disease || ''
     }));
     setShowForm(false);
   };
@@ -372,13 +380,17 @@ const BookAppointment = ({ route, navigation }) => {
   };
 
   const handleSelectBranch = (br) => {
-    const worksAtBranch = patientData.doctor?.branches?.some(
-      b => b.toUpperCase() === br.id.toUpperCase()
-    );
+    let updatedDoctor = patientData.doctor;
+    if (patientData.doctor) {
+      const slots = generateSlotsForSelected(patientData.doctor, br.name, patientData.date);
+      if (slots.length === 0) {
+        updatedDoctor = null;
+      }
+    }
     setPatientData(prev => ({
       ...prev,
       branch: br,
-      doctor: worksAtBranch ? prev.doctor : null,
+      doctor: updatedDoctor,
       timeSlot: null
     }));
     toggleMenu('branch');
@@ -398,7 +410,12 @@ const BookAppointment = ({ route, navigation }) => {
 
         snap.forEach(d => {
           const u = d.data();
-          const docName = u.name || '';
+          let docName = u.name || '';
+          if (docName && !docName.match(/^dr\./i) && !docName.match(/^dr\s/i)) {
+            docName = 'Dr. ' + docName;
+          } else if (docName && docName.match(/^dr\s/i)) {
+            docName = 'Dr. ' + docName.substring(3);
+          }
 
           // Check if doctor matches one of our hardcoded templates (case-insensitive robust name check)
           const matchedKey = Object.keys(DOCTOR_SCHEDULES).find(key => {
@@ -454,7 +471,15 @@ const BookAppointment = ({ route, navigation }) => {
   useEffect(() => {
     const routeDoctorId = route?.params?.doctorId;
     if (routeDoctorId) {
-      if (DOCTOR_SCHEDULES[routeDoctorId]) {
+      const found = doctors.find(d => d.id === routeDoctorId);
+      if (found) {
+        setPatientData(prev => ({
+          ...prev,
+          doctor: found,
+          branch: null,
+          timeSlot: null
+        }));
+      } else if (DOCTOR_SCHEDULES[routeDoctorId]) {
         const selectedDoctor = DOCTOR_SCHEDULES[routeDoctorId];
         setPatientData(prev => ({
           ...prev,
@@ -462,16 +487,6 @@ const BookAppointment = ({ route, navigation }) => {
           branch: null,
           timeSlot: null
         }));
-      } else {
-        const found = doctors.find(d => d.id === routeDoctorId);
-        if (found) {
-          setPatientData(prev => ({
-            ...prev,
-            doctor: found,
-            branch: null,
-            timeSlot: null
-          }));
-        }
       }
     }
   }, [route?.params?.doctorId, doctors]);
@@ -584,6 +599,7 @@ const BookAppointment = ({ route, navigation }) => {
     if (!doctor || !date || !selectedBranchName) return '';
     const day = date.getDay();
     const docSched = (doctor && doctor.timings) ? doctor : (DOCTOR_SCHEDULES[doctor.id] || doctor);
+    const docNameFormatted = doctor.name ? (doctor.name.startsWith('Dr.') || doctor.name.startsWith('Dr ') ? doctor.name : `Dr. ${doctor.name}`) : '';
     if (!docSched || !docSched.timings) return '';
 
     const weekdayName = date.toLocaleDateString('en-US', { weekday: 'long' });
@@ -618,7 +634,7 @@ const BookAppointment = ({ route, navigation }) => {
         }).join(', ');
         return `${t.branch} (${intervalsStr})`;
       });
-      return `On ${weekdayName}s, Dr. ${doctor.name} is available at: ${branchStrings.join(' | ')}.`;
+      return `On ${weekdayName}s, ${docNameFormatted} is available at: ${branchStrings.join(' | ')}.`;
     }
 
     // If not available anywhere on this day of the week, show weekly schedule
@@ -651,7 +667,7 @@ const BookAppointment = ({ route, navigation }) => {
     });
 
     if (generalSchedules.length > 0) {
-      return `Weekly Schedule for Dr. ${doctor.name}: ${generalSchedules.join(' | ')}.`;
+      return `Weekly Schedule for ${docNameFormatted}: ${generalSchedules.join(' | ')}.`;
     }
 
     return '';
@@ -798,10 +814,23 @@ const BookAppointment = ({ route, navigation }) => {
             name: patientData.patientName.trim(),
             phone: (patientData.phone || '').trim(),
             email: (patientData.email || '').trim(),
+            subject: (patientData.subject || '').trim(),
             userId: auth.currentUser.uid,
             createdAt: serverTimestamp()
           });
           console.log("[DEBUG] Profile saved successfully with ID:", newDoc.id);
+        } else {
+          // Update the existing profile with the new phone, email, and diseases
+          const existingProfile = profiles.find(p => p.name && p.name.trim().toLowerCase() === nameLower);
+          if (existingProfile && existingProfile.id) {
+            console.log("[DEBUG] Updating existing profile in Firestore...");
+            await updateDoc(doc(db, 'patient_profiles', existingProfile.id), {
+              phone: (patientData.phone || '').trim(),
+              email: (patientData.email || '').trim(),
+              subject: (patientData.subject || '').trim()
+            });
+            console.log("[DEBUG] Profile updated successfully");
+          }
         }
       }
 
@@ -836,7 +865,7 @@ const BookAppointment = ({ route, navigation }) => {
       });
 
       if (isSlotBlockedByNoShow(patientData.timeSlot, dateString, activeNoShows)) {
-        Alert.alert('Cannot Book', `Dr. ${patientData.doctor.name} is marked as NO SHOW (unavailable) for this time period.`);
+        Alert.alert('Cannot Book', `${patientData.doctor.name.startsWith('Dr.') || patientData.doctor.name.startsWith('Dr ') ? patientData.doctor.name : `Dr. ${patientData.doctor.name}`} is marked as NO SHOW (unavailable) for this time period.`);
         setLoading(false);
         return;
       }
@@ -869,7 +898,42 @@ const BookAppointment = ({ route, navigation }) => {
         modeOfConsultation: patientData.modeOfConsultation || 'In-Clinic'
       };
 
-      await addDoc(collection(db, 'appointments'), appointmentData);
+      const newApptRef = await addDoc(collection(db, 'appointments'), appointmentData);
+
+      // Notify all receptionists at this branch about the new booking
+      try {
+        const patientName = patientData.patientName;
+
+        const qRec = query(collection(db, 'users'), where('role', '==', 'receptionist'));
+        const snapRec = await getDocs(qRec);
+        const targetBranchNorm = normalizeBranchName(patientData.branch.name);
+
+        snapRec.forEach(async (docSnap) => {
+          const receptionist = docSnap.data();
+          const repBranchIdNorm = normalizeBranchName(receptionist.branchId);
+          const repBranchNameNorm = normalizeBranchName(receptionist.branchName);
+
+          if (repBranchIdNorm === targetBranchNorm || repBranchNameNorm === targetBranchNorm) {
+            await addDoc(collection(db, 'notifications'), {
+              userId: receptionist.uid || docSnap.id,
+              title: '🎉 New Appointment Booked',
+              body: `${patientName} booked an appointment for ${formattedDateStr} at ${patientData.timeSlot}.`,
+              type: 'new_booking_alert',
+              isRead: false,
+              createdAt: serverTimestamp(),
+              metadata: {
+                appointmentId: newApptRef.id,
+                patientName,
+                date: formattedDateStr,
+                timeSlot: patientData.timeSlot,
+                branchName: patientData.branch.name
+              }
+            });
+          }
+        });
+      } catch (notifRecErr) {
+        console.error("Error notifying receptionists of new booking:", notifRecErr);
+      }
 
       // Trigger high-fidelity push notifications!
       try {
@@ -884,7 +948,7 @@ const BookAppointment = ({ route, navigation }) => {
         await addDoc(collection(db, 'notifications'), {
           userId: auth.currentUser.uid,
           title: '🎉 Appointment Booked!',
-          body: `Your consultation with Dr. ${patientData.doctor.name} is confirmed for ${formattedDateStr} at ${patientData.timeSlot}.`,
+          body: `Your consultation with ${patientData.doctor.name.startsWith('Dr.') || patientData.doctor.name.startsWith('Dr ') ? patientData.doctor.name : `Dr. ${patientData.doctor.name}`} is confirmed for ${formattedDateStr} at ${patientData.timeSlot}.`,
           type: 'booking_confirmed',
           isRead: false,
           createdAt: serverTimestamp()
@@ -1107,6 +1171,7 @@ const BookAppointment = ({ route, navigation }) => {
                       left={<TextInput.Icon icon={() => <User size={18} color="#94a3b8" />} />}
                       outlineColor="#e2e8f0"
                       activeOutlineColor={COLORS.secondary}
+                      outlineStyle={{ borderRadius: 16 }}
                       contentStyle={{ fontSize: 13 }}
                     />
                   </View>
@@ -1125,6 +1190,7 @@ const BookAppointment = ({ route, navigation }) => {
                       left={<TextInput.Icon icon={() => <Phone size={18} color="#94a3b8" />} />}
                       outlineColor="#e2e8f0"
                       activeOutlineColor={COLORS.secondary}
+                      outlineStyle={{ borderRadius: 16 }}
                       contentStyle={{ fontSize: 13 }}
                     />
                   </View>
@@ -1140,6 +1206,7 @@ const BookAppointment = ({ route, navigation }) => {
                       left={<TextInput.Icon icon={() => <Mail size={18} color="#94a3b8" />} />}
                       outlineColor="#e2e8f0"
                       activeOutlineColor={COLORS.secondary}
+                      outlineStyle={{ borderRadius: 16 }}
                       contentStyle={{ fontSize: 13 }}
                     />
                   </View>
@@ -1159,8 +1226,8 @@ const BookAppointment = ({ route, navigation }) => {
             <SectionHeader number="2" title="Appointment Information" />
             <View style={styles.inputRow}>
               <View style={styles.flex1}>
-                <Text style={styles.inputLabel}>Subject</Text>
-                <TextInput placeholder="Enter subject" value={patientData.subject} onChangeText={(text) => setPatientData({ ...patientData, subject: text })} mode="outlined" style={styles.input} left={<TextInput.Icon icon={() => <BookOpen size={18} color="#94a3b8" />} />} outlineColor="#e2e8f0" activeOutlineColor={COLORS.secondary} contentStyle={{ fontSize: 13 }} />
+                <Text style={styles.inputLabel}>Diseases</Text>
+                <TextInput placeholder="Enter diseases" value={patientData.subject} onChangeText={(text) => setPatientData({ ...patientData, subject: text })} mode="outlined" style={styles.input} left={<TextInput.Icon icon={() => <BookOpen size={18} color="#94a3b8" />} />} outlineColor="#e2e8f0" activeOutlineColor={COLORS.secondary} outlineStyle={{ borderRadius: 16 }} contentStyle={{ fontSize: 13 }} />
               </View>
               <View style={styles.spacer} />
               <View style={styles.flex1}>
@@ -1175,20 +1242,17 @@ const BookAppointment = ({ route, navigation }) => {
                     display="default"
                     minimumDate={new Date()}
                     maximumDate={new Date(new Date().getTime() + 30 * 24 * 60 * 60 * 1000)}
-                    onChange={(event, selectedDate) => {
+                    onValueChange={(event, selectedDate) => {
                       setShowDatePicker(false);
                       if (selectedDate) {
+                        let updatedDoctor = patientData.doctor;
                         if (patientData.doctor && patientData.branch) {
                           const slots = generateSlotsForSelected(patientData.doctor, patientData.branch.name, selectedDate);
                           if (slots.length === 0) {
-                            Alert.alert(
-                              'Doctor Unavailable',
-                              `Dr. ${patientData.doctor.name} is not scheduled to work at ${patientData.branch.name} on ${selectedDate.toLocaleDateString('en-US', { weekday: 'long' })}s.`
-                            );
-                            return;
+                            updatedDoctor = null; // Reset doctor selection if unavailable
                           }
                         }
-                        setPatientData({ ...patientData, date: selectedDate, timeSlot: null });
+                        setPatientData({ ...patientData, date: selectedDate, doctor: updatedDoctor, timeSlot: null });
                       }
                     }}
                     onDismiss={() => setShowDatePicker(false)}
@@ -1199,7 +1263,7 @@ const BookAppointment = ({ route, navigation }) => {
 
             <View style={[styles.inputRow, { marginTop: 16 }]}>
               <View style={styles.flex1}>
-                <Text style={styles.inputLabel}>Marketing Source</Text>
+                <Text style={styles.inputLabel}>How did you hear about us?</Text>
                 <Menu
                   visible={menuVisible.source}
                   onDismiss={() => toggleMenu('source')}
@@ -1220,7 +1284,7 @@ const BookAppointment = ({ route, navigation }) => {
                   }
                 >
                   <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={true}>
-                    {['Instagram', 'Facebook', 'Website', 'Google', 'Practo', 'Referral', 'Youtube'].map((item) => (
+                    {['Instagram', 'Facebook', 'Website', 'Google', 'Practo', 'Referral', 'Youtube', 'Any Other'].map((item) => (
                       <Menu.Item
                         key={item}
                         onPress={() => { setPatientData({ ...patientData, source: item }); toggleMenu('source'); }}
@@ -1327,10 +1391,13 @@ const BookAppointment = ({ route, navigation }) => {
                 >
                   <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={true}>
                     {doctors
-                      .filter(doc =>
-                        !patientData.branch ||
-                        doc.branches?.some(b => b.toUpperCase() === patientData.branch.id.toUpperCase())
-                      )
+                      .filter((doc) => {
+                        if (patientData.branch && patientData.date) {
+                          const slots = generateSlotsForSelected(doc, patientData.branch.name, patientData.date);
+                          return slots.length > 0;
+                        }
+                        return true;
+                      })
                       .map((doc) => (
                         <Menu.Item
                           key={doc.id}
@@ -1363,7 +1430,7 @@ const BookAppointment = ({ route, navigation }) => {
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
                     <Info size={16} color="#ef4444" />
                     <Text style={[styles.noDoctorText, { color: '#ef4444', fontWeight: '800', marginLeft: 8 }]}>
-                      {`Dr. ${patientData.doctor.name} is not available on ${patientData.date.toLocaleDateString('en-US', { weekday: 'long' })}s at ${patientData.branch.name}.`}
+                      {`${patientData.doctor.name.startsWith('Dr.') || patientData.doctor.name.startsWith('Dr ') ? patientData.doctor.name : `Dr. ${patientData.doctor.name}`} is not available on ${patientData.date.toLocaleDateString('en-US', { weekday: 'long' })}s at ${patientData.branch.name}.`}
                     </Text>
                   </View>
                   <Text style={[styles.noDoctorText, { color: '#475569', fontSize: 11, lineHeight: 16, marginTop: 4, paddingLeft: 24 }]}>

@@ -60,7 +60,9 @@ const Reports = ({ navigation }) => {
             <FileText size={24} color={COLORS.secondary} />
           </View>
           <View style={styles.headerInfo}>
-            <Text style={styles.doctorName}>Dr. {item.doctor || 'Ramakrishna'}</Text>
+            <Text style={styles.doctorName}>
+              {item.doctor ? (item.doctor.startsWith('Dr.') || item.doctor.startsWith('Dr ') ? item.doctor : `Dr. ${item.doctor}`) : 'Dr. Ramakrishna'}
+            </Text>
             <View style={styles.dateRow}>
               <Calendar size={12} color="#94a3b8" />
               <Text style={styles.dateText}>{item.appointmentDate || 'Recent Consultation'}</Text>

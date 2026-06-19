@@ -11,26 +11,65 @@ import {
   ShieldCheck, CheckCircle2, X, Award, BookOpen
 } from 'lucide-react-native';
 
-const DOCTOR_TEMPLATES = {
+const DOCTOR_SCHEDULES = {
   'drprashanthkvaidya': {
+    id: '1',
+    name: 'Dr. Prashanth K Vaidya',
+    specialty: 'Homeopathic Physician',
     image: 'https://images.unsplash.com/photo-1612349317150-e413f6a5b16d?auto=format&fit=crop&q=80&w=300',
     rating: '4.8',
     reviews: '320',
+    branches: ['KPHB', 'Chandnagar', 'Nallagandla'],
+    timings: [
+      { branch: 'KPHB', dayOfWeek: [1, 3, 5, 6], intervals: [['12:30', '14:00'], ['17:00', '19:00']] }, // Mon, Wed, Fri, Sat
+      { branch: 'Chandnagar', dayOfWeek: [1, 3, 5, 6], intervals: [['10:00', '12:00'], ['19:30', '21:00']] }, // Mon, Wed, Fri, Sat
+      { branch: 'Chandnagar', dayOfWeek: [0], intervals: [['11:00', '13:00']] }, // Sun
+      { branch: 'Nallagandla', dayOfWeek: [4], intervals: [['11:00', '13:00'], ['18:00', '20:00']] }, // Thu
+      { branch: 'Nallagandla', dayOfWeek: [0], intervals: [['18:00', '20:00']] } // Sun
+    ]
   },
   'drchramakrishna': {
+    id: '2',
+    name: 'Dr. CH. Rama Krishna',
+    specialty: 'Homeopathic Physician',
     image: 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&q=80&w=300',
     rating: '4.9',
     reviews: '410',
+    branches: ['Dilshuknagar', 'Nallagandla'],
+    timings: [
+      { branch: 'Dilshuknagar', dayOfWeek: [0, 1, 2, 3, 4], intervals: [['10:00', '14:00'], ['17:00', '20:00']] }, // Sun - Thu
+      { branch: 'Nallagandla', dayOfWeek: [5, 6], intervals: [['10:00', '20:00']] } // Fri, Sat
+    ]
   },
   'drjobedahparveez': {
+    id: '3',
+    name: 'Dr. Jobedah Parveez',
+    specialty: 'Homeopathic Physician',
     image: 'https://images.unsplash.com/photo-1594824476967-48c8b964273f?auto=format&fit=crop&q=80&w=300',
     rating: '4.7',
     reviews: '285',
+    branches: ['Nallagandla', 'KPHB'],
+    timings: [
+      { branch: 'Nallagandla', dayOfWeek: [1], intervals: [['11:00', '13:00'], ['18:00', '19:30']] }, // Mon
+      { branch: 'KPHB', dayOfWeek: [2, 3, 5], intervals: [['12:30', '14:00']] }, // Tue, Wed, Fri
+      { branch: 'KPHB', dayOfWeek: [6], intervals: [['12:30', '14:00'], ['17:00', '19:00']] } // Sat
+    ]
   },
   'drpadmapriya': {
+    id: '4',
+    name: 'Dr. Padma Priya',
+    specialty: 'Homeopathic Physician',
     image: 'https://images.unsplash.com/photo-1559839734-2b71f153678e?auto=format&fit=crop&q=80&w=300',
     rating: '4.6',
     reviews: '210',
+    branches: ['Nallagandla', 'Chandnagar'],
+    timings: [
+      { branch: 'Nallagandla', dayOfWeek: [2, 3], intervals: [['10:00', '20:00']] }, // Tue, Wed
+      { branch: 'Nallagandla', dayOfWeek: [0], intervals: [['10:00', '17:00']] }, // Sun
+      { branch: 'Chandnagar', dayOfWeek: [1, 5], intervals: [['12:00', '20:00']] }, // Mon, Fri
+      { branch: 'Chandnagar', dayOfWeek: [0], intervals: [['17:30', '20:00']] }, // Sun
+      { branch: 'Chandnagar', dayOfWeek: [4], intervals: [['10:00', '20:00']] } // Thu
+    ]
   }
 };
 
@@ -65,13 +104,20 @@ const mapDbDoctor = (id, data) => {
     return name ? name.toLowerCase().replace(/^dr\.\s*/, '').replace(/^dr\s*/, '').replace(/[^a-z0-9]/g, '') : '';
   };
 
-  const nameKey = normalizeName(data.name);
-  const template = DOCTOR_TEMPLATES[nameKey] || {};
+  let docName = data.name || '';
+  if (docName && !docName.match(/^dr\./i) && !docName.match(/^dr\s/i)) {
+    docName = 'Dr. ' + docName;
+  } else if (docName && docName.match(/^dr\s/i)) {
+    docName = 'Dr. ' + docName.substring(3);
+  }
 
-  const specialty = data.specialty || data.specialization || 'Homeopathic Physician';
+  const nameKey = normalizeName(data.name);
+  const template = DOCTOR_SCHEDULES[nameKey] || {};
+
+  const specialty = data.specialty || data.specialization || template.specialty || 'Homeopathic Physician';
   const qualification = data.qualification || 'BHMS, MD (Homeo)';
   const experience = data.experience || '10+ Years';
-  const bio = data.bio || `Dr. ${data.name} is a highly dedicated ${specialty} specializing in clinical homeopathy. With structured therapeutics and personalized care, they treat complex conditions naturally.`;
+  const bio = data.bio || `${docName} is a highly dedicated ${specialty} specializing in clinical homeopathy. With structured therapeutics and personalized care, they treat complex conditions naturally.`;
   const expertiseList = data.expertiseList || (template ? ['Chronic Diseases', 'Constitutional Medicine'] : []);
 
   const expertiseString = expertiseList.join(', ');
@@ -82,8 +128,12 @@ const mapDbDoctor = (id, data) => {
   const image = data.photoUrl || data.image || data.photoURL || template.image || 'https://images.unsplash.com/photo-1559839734-2b71f153678e?auto=format&fit=crop&q=80&w=300';
 
   let schedule = [];
-  if (data.timings && Array.isArray(data.timings) && data.timings.length > 0) {
-    data.timings.forEach(t => {
+  const targetTimings = (data.timings && Array.isArray(data.timings) && data.timings.length > 0)
+    ? data.timings
+    : (template.timings || []);
+
+  if (targetTimings.length > 0) {
+    targetTimings.forEach(t => {
       if (t.daySchedule) {
         // Group days with identical timings
         const groups = {}; // formattedIvs -> array of day integers
@@ -128,7 +178,7 @@ const mapDbDoctor = (id, data) => {
 
   return {
     id,
-    name: data.name,
+    name: docName,
     qualification,
     experience,
     specialty,

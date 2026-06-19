@@ -10,6 +10,7 @@ import { ChevronRight, Calendar, Info, ShieldAlert, Award, Coffee, Utensils, App
 import { scheduleDietNotifications } from '../utils/notificationHelper';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
+import * as FileSystem from 'expo-file-system';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
@@ -17,6 +18,7 @@ const DietPlan = ({ navigation }) => {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [allNutritionPlans, setAllNutritionPlans] = useState([]);
   const [nutritionPlan, setNutritionPlan] = useState(null);
   const [showFullGridModal, setShowFullGridModal] = useState(false);
   const [selectedDayTab, setSelectedDayTab] = useState(1);
@@ -37,13 +39,12 @@ const DietPlan = ({ navigation }) => {
     );
 
     const unsubscribe = onSnapshot(qNutri, async (snap) => {
-      let foundPlan = null;
+      let allFound = [];
       if (!snap.empty) {
-        const plans = [];
-        snap.forEach(ds => plans.push({ id: ds.id, ...ds.data() }));
-        plans.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-        foundPlan = plans[0];
-      } else if (cleanPhone) {
+        snap.forEach(ds => allFound.push({ id: ds.id, ...ds.data() }));
+      }
+      
+      if (cleanPhone) {
         // Fallback search by phone number
         const qNutriPhone = query(
           collection(db, 'nutrition_plans'),
@@ -52,17 +53,39 @@ const DietPlan = ({ navigation }) => {
         try {
           const snapPhone = await getDocs(qNutriPhone);
           if (!snapPhone.empty) {
-            const plans = [];
-            snapPhone.forEach(ds => plans.push({ id: ds.id, ...ds.data() }));
-            plans.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-            foundPlan = plans[0];
+            snapPhone.forEach(ds => {
+              if (!allFound.some(p => p.id === ds.id)) {
+                allFound.push({ id: ds.id, ...ds.data() });
+              }
+            });
           }
         } catch (err) {
           console.error("Phone query failed for nutrition plan: ", err);
         }
       }
 
-      setNutritionPlan(foundPlan);
+      let foundPlan = null;
+      if (allFound.length > 0) {
+        allFound.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        setAllNutritionPlans(allFound);
+        
+        // Try to keep the currently selected plan active, otherwise default to the newest one
+        setNutritionPlan(prev => {
+          if (prev && allFound.some(p => p.id === prev.id)) {
+            const stillActive = allFound.find(p => p.id === prev.id);
+            foundPlan = stillActive;
+            return stillActive;
+          }
+          foundPlan = allFound[0];
+          return allFound[0];
+        });
+        
+        // Set fallback for foundPlan if prev wasn't ready
+        if (!foundPlan) foundPlan = allFound[0];
+      } else {
+        setAllNutritionPlans([]);
+        setNutritionPlan(null);
+      }
       
       // Calculate current day offset and default target tabs
       if (foundPlan && foundPlan.paymentStatus === 'paid') {
@@ -330,14 +353,21 @@ const DietPlan = ({ navigation }) => {
       const html = generateNutritionReceiptHtml(nutritionPlan);
       const { uri } = await Print.printToFileAsync({ html, base64: false });
       
+      const cleanPatientName = (nutritionPlan.patientName || 'Patient').replace(/[^a-zA-Z0-9]/g, '_');
+      const shareableUri = FileSystem.cacheDirectory + `Receipt_Diet_${cleanPatientName}.pdf`;
+      await FileSystem.copyAsync({
+        from: uri,
+        to: shareableUri
+      });
+      
       if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
+        await Sharing.shareAsync(shareableUri, {
           mimeType: 'application/pdf',
-          dialogTitle: `Receipt_Diet_${nutritionPlan.patientName || 'Patient'}.pdf`,
+          dialogTitle: `Receipt_Diet_${cleanPatientName}.pdf`,
           UTI: 'com.adobe.pdf',
         });
       } else {
-        Alert.alert('Saved', `Receipt PDF saved to: ${uri}`);
+        Alert.alert('Saved', `Receipt PDF saved to: ${shareableUri}`);
       }
     } catch (err) {
       console.warn('Silent sharing cancellation or error:', err);
@@ -463,18 +493,35 @@ View the full 30-Day schedule directly inside your Spiritual Homeopathy Mobile A
           </TouchableOpacity>
           <View style={{ flex: 1, marginLeft: 12 }}>
             <Text style={styles.headerTitle}>My Diet Plan</Text>
-            <Text style={styles.headerSubtitle}>Prescribed by Dr. {nutritionPlan.doctorName}</Text>
+            <Text style={styles.headerSubtitle}>Prescribed by {nutritionPlan.doctorName ? (nutritionPlan.doctorName.startsWith('Dr.') || nutritionPlan.doctorName.startsWith('Dr ') ? nutritionPlan.doctorName : `Dr. ${nutritionPlan.doctorName}`) : ''}</Text>
           </View>
         </View>
         <ScrollView
           contentContainerStyle={styles.centerScroll}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         >
+          {allNutritionPlans.length > 1 && (
+            <View style={styles.planSelectorContainer}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.planSelectorScroll}>
+                {allNutritionPlans.map((plan, index) => (
+                  <TouchableOpacity
+                    key={plan.id}
+                    style={[styles.planSelectorTab, nutritionPlan?.id === plan.id && styles.planSelectorTabActive]}
+                    onPress={() => setNutritionPlan(plan)}
+                  >
+                    <Text style={[styles.planSelectorText, nutritionPlan?.id === plan.id && styles.planSelectorTextActive]}>
+                      {plan.patientName} • {plan.createdAt?.seconds ? new Date(plan.createdAt.seconds * 1000).toLocaleDateString('en-GB') : `Plan ${index + 1}`}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          )}
           <Surface style={styles.glassCard}>
             <Lock size={64} color="#f59e0b" style={styles.centerIcon} />
             <Text style={styles.emptyTitle}>Plan Pending Payment</Text>
             <Text style={styles.emptyDesc}>
-              Dr. {nutritionPlan.doctorName || 'Physician'} has prescribed your custom 30-Day Diet Plan.
+              {nutritionPlan.doctorName ? (nutritionPlan.doctorName.startsWith('Dr.') || nutritionPlan.doctorName.startsWith('Dr ') ? nutritionPlan.doctorName : `Dr. ${nutritionPlan.doctorName}`) : 'Dr. Physician'} has prescribed your custom 30-Day Diet Plan.
             </Text>
 
             <Surface style={styles.summaryCard}>
@@ -522,7 +569,7 @@ View the full 30-Day schedule directly inside your Spiritual Homeopathy Mobile A
         </TouchableOpacity>
         <View style={{ flex: 1, marginLeft: 12 }}>
           <Text style={styles.headerTitle}>My 30-Day Diet Plan</Text>
-          <Text style={styles.headerSubtitle}>Prescribed by Dr. {nutritionPlan.doctorName}</Text>
+          <Text style={styles.headerSubtitle}>Prescribed by {nutritionPlan.doctorName ? (nutritionPlan.doctorName.startsWith('Dr.') || nutritionPlan.doctorName.startsWith('Dr ') ? nutritionPlan.doctorName : `Dr. ${nutritionPlan.doctorName}`) : ''}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <TouchableOpacity 
@@ -547,6 +594,24 @@ View the full 30-Day schedule directly inside your Spiritual Homeopathy Mobile A
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
+        {allNutritionPlans.length > 1 && (
+          <View style={styles.planSelectorContainer}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.planSelectorScroll}>
+              {allNutritionPlans.map((plan, index) => (
+                <TouchableOpacity
+                  key={plan.id}
+                  style={[styles.planSelectorTab, nutritionPlan?.id === plan.id && styles.planSelectorTabActive]}
+                  onPress={() => setNutritionPlan(plan)}
+                >
+                  <Text style={[styles.planSelectorText, nutritionPlan?.id === plan.id && styles.planSelectorTextActive]}>
+                    {plan.patientName} • {plan.createdAt?.seconds ? new Date(plan.createdAt.seconds * 1000).toLocaleDateString('en-GB') : `Plan ${index + 1}`}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        )}
+        
         {/* Status Tracker */}
         <Surface style={styles.statusCard}>
           <View style={styles.statusRow}>
@@ -725,6 +790,35 @@ const styles = StyleSheet.create({
     marginTop: 12,
     fontSize: 14,
     color: COLORS.muted,
+  },
+  planSelectorContainer: {
+    width: '100%',
+    marginBottom: 20,
+  },
+  planSelectorScroll: {
+    paddingHorizontal: 4,
+    gap: 12,
+  },
+  planSelectorTab: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 20,
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  planSelectorTabActive: {
+    backgroundColor: COLORS.primary + '15',
+    borderColor: COLORS.primary,
+  },
+  planSelectorText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#64748b',
+  },
+  planSelectorTextActive: {
+    color: COLORS.primary,
+    fontWeight: '800',
   },
   centerScroll: {
     flexGrow: 1,

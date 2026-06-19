@@ -1,16 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, StyleSheet, ScrollView, TouchableOpacity, Image, Dimensions, TextInput, Alert, RefreshControl, Linking, Clipboard, Modal, NativeModules, Platform } from 'react-native';
-import { Text, Surface, Avatar, IconButton, Badge, Divider, ActivityIndicator } from 'react-native-paper';
+import { Text, Surface, Avatar, IconButton, Badge, Divider, ActivityIndicator, Button } from 'react-native-paper';
 import { COLORS, SIZES } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../firebase';
-import { collection, query, where, onSnapshot, doc, orderBy, updateDoc, increment, addDoc, serverTimestamp, getDoc, setDoc } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, orderBy, updateDoc, increment, addDoc, serverTimestamp, getDoc, getDocs, setDoc } from 'firebase/firestore';
 import {
   MapPin, Bell, Search, Calendar, Stethoscope,
   Hospital, ChevronRight,
   Star, Phone, HeartPulse, Brain, Bone, Baby,
   Activity, User, Play, Info, Clock, Gift, Wallet, Tag, X, CheckCircle2, Coins,
-  Folder, FolderOpen, FileVideo, Image as ImageIcon
+  Folder, FolderOpen, FileVideo, Image as ImageIcon, AlertCircle
 } from 'lucide-react-native';
 import Svg, { Path, Rect, Line, Circle, Defs, LinearGradient, RadialGradient, Stop } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -79,6 +79,11 @@ const { width } = Dimensions.get('window');
 const HomeScreen = ({ navigation }) => {
   const { user, userData } = useAuth();
   const [upcomingAppo, setUpcomingAppo] = useState(null);
+  const [upcomingAppos, setUpcomingAppos] = useState([]);
+  const [patientFollowUps, setPatientFollowUps] = useState([]);
+  const [selectedAppo, setSelectedAppo] = useState(null);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelConfirmed, setCancelConfirmed] = useState(false);
   const [appoLoading, setAppoLoading] = useState(true);
   const [homeBanner, setHomeBanner] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -86,6 +91,77 @@ const HomeScreen = ({ navigation }) => {
   const bannerScrollRef = useRef(null);
   const [rewardPoints, setRewardPoints] = useState(0);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const normalizeBranchName = (name) => {
+    if (!name) return '';
+    const str = name.toLowerCase().replace(/\s*branch\s*/i, '').replace(/[^a-z0-9]/g, '').trim();
+    if (str.includes('kphb')) return 'kphb';
+    if (str.includes('chnr') || str.includes('chandanagar') || str.includes('chandnagar')) return 'chandnagar';
+    if (str.includes('dsnr') || str.includes('dilsukhnagar') || str.includes('dilshuknagar')) return 'dilshuknagar';
+    if (str.includes('nallagandla')) return 'nallagandla';
+    return str;
+  };
+
+  const handleCancelAppointment = async (appt) => {
+    try {
+      setAppoLoading(true);
+      
+      const collectionName = appt.sourceType === 'online' ? 'appointments' : 'patients';
+      
+      // 1. Update the appointment status to 'cancelled' in Firestore
+      await updateDoc(doc(db, collectionName, appt.id), {
+        status: 'cancelled',
+        updatedAt: serverTimestamp()
+      });
+
+      // 2. Notify receptionists of that branch
+      try {
+        const qRec = query(collection(db, 'users'), where('role', '==', 'receptionist'));
+        const snapRec = await getDocs(qRec);
+        const targetBranchNorm = normalizeBranchName(appt.branchName);
+        const patientName = appt.patientName || appt.fullName || userData?.fullName || 'Patient';
+
+        // Parse date for formatted notification display
+        const dateObj = new Date(appt.date);
+        const formattedDateStr = isNaN(dateObj.getTime())
+          ? appt.date || ''
+          : dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+        snapRec.forEach(async (docSnap) => {
+          const receptionist = docSnap.data();
+          const repBranchIdNorm = normalizeBranchName(receptionist.branchId);
+          const repBranchNameNorm = normalizeBranchName(receptionist.branchName);
+
+          if (repBranchIdNorm === targetBranchNorm || repBranchNameNorm === targetBranchNorm) {
+            await addDoc(collection(db, 'notifications'), {
+              userId: receptionist.uid || docSnap.id,
+              title: '❌ Appointment Cancelled',
+              body: `${patientName} cancelled their appointment for ${formattedDateStr} at ${appt.timeSlot}.`,
+              type: 'booking_cancelled_alert',
+              isRead: false,
+              createdAt: serverTimestamp(),
+              metadata: {
+                appointmentId: appt.id,
+                patientName,
+                date: formattedDateStr,
+                timeSlot: appt.timeSlot,
+                branchName: appt.branchName
+              }
+            });
+          }
+        });
+      } catch (notifRecErr) {
+        console.warn("Error notifying receptionists of booking cancellation:", notifRecErr);
+      }
+
+      Alert.alert("Success", "Appointment cancelled successfully.");
+      setSelectedAppo(null);
+    } catch (err) {
+      console.error("Error cancelling appointment:", err);
+      Alert.alert("Error", "Could not cancel appointment. Please try again.");
+    } finally {
+      setAppoLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!user?.uid) return;
@@ -100,13 +176,13 @@ const HomeScreen = ({ navigation }) => {
           try {
             const q = query(collection(db, 'patients'), where('phone', '==', cleanAuthPhone));
             const querySnapshot = await getDocs(q);
-            
+
             let realName = '';
             let realEmail = '';
             let realLocation = '';
             let realBranchName = '';
             let realBranchId = '';
-            
+
             querySnapshot.forEach(d => {
               const dData = d.data();
               if (d.id !== user.uid && dData.fullName && dData.fullName !== 'Patient') {
@@ -204,7 +280,7 @@ const HomeScreen = ({ navigation }) => {
     const splitCounterAmount = Number(appt.splitCounterAmount) || 0;
     const requestedAmount = Number(appt.requestedAmount) || Number(payData?.amount) || 600;
     const totalAmount = isSplit ? (requestedAmount + splitCounterAmount) : requestedAmount;
-    
+
     let paymentBreakdownRows = '';
     if (isSplit) {
       paymentBreakdownRows = `
@@ -225,7 +301,6 @@ const HomeScreen = ({ navigation }) => {
         </tr>
       `;
     }
-
     const patientName = userData?.fullName || appt.patientName || appt.fullName || 'Patient';
     const cleanPhone = (userData?.phone || appt.phone || appt.patientPhone || '').replace(/\D/g, '').slice(-10);
     const transactionId = payData?.paymentId || appt.paymentId || 'TXN_MOCK_' + Math.random().toString(36).substring(2, 10).toUpperCase();
@@ -334,15 +409,15 @@ const HomeScreen = ({ navigation }) => {
 <body>
   <div class="receipt-container">
     <div class="header">
-      <div>
-        <div class="clinic-logo-text">SPIRITUAL</div>
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <img src="data:image/png;base64,${APP_ICON_BASE64}" style="height: 50px; width: auto; border-radius: 6px;" />
+        <div class="clinic-logo-text" style="font-size: 20px;">SPIRITUAL HOMEOPATHY</div>
+      </div>
+      <div style="text-align: right;">
         <div class="clinic-tagline">WWW.SPIRITUALHOMEO.COM</div>
       </div>
-      <div>
-        <img src="data:image/png;base64,${APP_ICON_BASE64}" style="height: 44px; width: 44px; border-radius: 6px;" />
-      </div>
     </div>
-    <div class="receipt-title">Consultation Payment Receipt</div>
+    <div class="receipt-title">Payment Receipt</div>
     
     <div class="meta-section">
       <div class="meta-col">
@@ -356,7 +431,6 @@ const HomeScreen = ({ navigation }) => {
         <div style="font-size: 11px; color:#475569; margin-top: 2px;">TXN: ${transactionId}</div>
       </div>
     </div>
-
     <table class="details-table">
       <thead>
         <tr>
@@ -388,7 +462,6 @@ const HomeScreen = ({ navigation }) => {
         </tr>
       </tbody>
     </table>
-
     <div class="amount-box">
       <div>
         <div class="paid-stamp">PAID ✓</div>
@@ -419,7 +492,7 @@ const HomeScreen = ({ navigation }) => {
     try {
       const html = generateReceiptHtml(appt, payData);
       const { uri } = await Print.printToFileAsync({ html, base64: false });
-      
+
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, {
           mimeType: 'application/pdf',
@@ -846,7 +919,7 @@ const HomeScreen = ({ navigation }) => {
   };
 
   const [searchText, setSearchText] = useState('');
-  
+
   const handleSearchSubmit = () => {
     if (searchText.trim()) {
       navigation.navigate('DoctorsTab', { initialSearch: searchText.trim() });
@@ -955,11 +1028,68 @@ const HomeScreen = ({ navigation }) => {
     };
   }, [user, userData]);
 
+  // Fetch Follow-up Reminders (from both patients and appointments collections)
+  useEffect(() => {
+    const rawPhone = userData?.phone || user?.phoneNumber || '';
+    const cleanPhone = rawPhone.replace(/\D/g, '').slice(-10);
+    if (!cleanPhone) return;
+
+    let latestFromPatients = [];
+    let latestFromAppointments = [];
+
+    const combineAndSet = () => {
+      const seenIds = new Set();
+      const combined = [];
+      latestFromPatients.forEach(p => { seenIds.add(p.id); combined.push(p); });
+      latestFromAppointments.forEach(a => {
+        if (!seenIds.has(a.id)) combined.push(a);
+      });
+      combined.sort((a, b) => new Date(a.followUpDate) - new Date(b.followUpDate));
+      setPatientFollowUps(combined);
+    };
+
+    const qFollowUpPatients = query(collection(db, 'patients'), where('followUpDate', '!=', ''));
+    const unsubPatients = onSnapshot(qFollowUpPatients, (snap) => {
+      let found = [];
+      snap.forEach(d => {
+        const p = d.data();
+        if (p.followUpInterval === 'No Follow-up') return;
+        if (p.phone && p.phone.replace(/\D/g, '').slice(-10) === cleanPhone) {
+          found.push({ id: d.id, ...p, _source: 'patients' });
+        }
+      });
+      latestFromPatients = found;
+      combineAndSet();
+    });
+
+    const qFollowUpAppts = query(collection(db, 'appointments'), where('followUpDate', '!=', ''));
+    const unsubAppts = onSnapshot(qFollowUpAppts, (snap) => {
+      let found = [];
+      snap.forEach(d => {
+        const a = d.data();
+        if (a.followUpInterval === 'No Follow-up') return;
+        const aPhone = (a.phone || a.patientPhone || '').replace(/\D/g, '').slice(-10);
+        if (aPhone === cleanPhone) {
+          found.push({
+            id: d.id,
+            ...a,
+            _source: 'appointments',
+            fullName: a.fullName || a.patientName || 'Patient',
+            doctor: a.doctor || a.doctorName || 'Doctor',
+          });
+        }
+      });
+      latestFromAppointments = found;
+      combineAndSet();
+    });
+
+    return () => { unsubPatients(); unsubAppts(); };
+  }, [user, userData]);
+
   const banners = [];
   if (homeBanner) {
     banners.push({ type: 'dynamic', uri: homeBanner });
   }
-  banners.push({ type: 'local', source: require('../../assets/Blue Professional Doctor YouTube Thumbnail.png') });
   banners.push({ type: 'local', source: require('../../assets/Blue And White Modern Professional Doctor Banner.png') });
 
   useEffect(() => {
@@ -1025,8 +1155,10 @@ const HomeScreen = ({ navigation }) => {
 
       if (futureList.length > 0) {
         setUpcomingAppo(futureList[0]);
+        setUpcomingAppos(futureList);
       } else {
         setUpcomingAppo(null);
+        setUpcomingAppos([]);
       }
 
       // Find any active payment request across all appointments/intakes
@@ -1068,11 +1200,11 @@ const HomeScreen = ({ navigation }) => {
           splitUpiAmount: Number(item.splitUpiAmount) || 0
         };
       })
-      .filter(item => {
-        const statusLower = item.status?.toLowerCase();
-        const isCompletedOrCancelled = statusLower === 'completed' || statusLower === 'cancelled';
-        return !isCompletedOrCancelled || (item.paymentRequested && item.paymentStatus === 'pending');
-      });
+        .filter(item => {
+          const statusLower = item.status?.toLowerCase();
+          const isCompletedOrCancelled = statusLower === 'completed' || statusLower === 'cancelled';
+          return !isCompletedOrCancelled || (item.paymentRequested && item.paymentStatus === 'pending');
+        });
 
       // Trigger payment request notification if applicable
       snapshot.docs.forEach(doc => {
@@ -1279,8 +1411,8 @@ const HomeScreen = ({ navigation }) => {
             resizeMode="contain"
           />
           <View style={styles.headerActions}>
-            <TouchableOpacity 
-              style={styles.notificationBtn} 
+            <TouchableOpacity
+              style={styles.notificationBtn}
               onPress={() => navigation.navigate('Notifications')}
             >
               <Bell size={24} color={COLORS.secondary} />
@@ -1300,7 +1432,7 @@ const HomeScreen = ({ navigation }) => {
             <Text style={styles.helloText}>Hello, {userData?.fullName?.split(' ')[0] || 'Patient'} 👋</Text>
             <Text style={styles.subGreeting}>How can we help you today?</Text>
           </View>
-          <TouchableOpacity 
+          <TouchableOpacity
             style={styles.pointsPill}
             onPress={() => navigation.navigate('WalletDetails')}
           >
@@ -1350,7 +1482,7 @@ const HomeScreen = ({ navigation }) => {
               <Image
                 source={item.type === 'dynamic' ? { uri: item.uri } : item.source}
                 style={styles.fullBannerImg}
-                resizeMode="cover"
+                resizeMode="contain"
               />
             </TouchableOpacity>
           ))}
@@ -1419,10 +1551,8 @@ const HomeScreen = ({ navigation }) => {
             </View>
           </Surface>
         )}
-
-        {/* Upcoming Appointment */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Upcoming Appointment</Text>
+          <Text style={styles.sectionTitle}>Upcoming Appointments</Text>
           <TouchableOpacity onPress={() => navigation.navigate('MyAppointments', { initialTab: 'Upcoming' })}>
             <Text style={styles.viewAll}>View All</Text>
           </TouchableOpacity>
@@ -1434,70 +1564,112 @@ const HomeScreen = ({ navigation }) => {
               <ActivityIndicator size="small" color={COLORS.secondary} />
             </View>
           </Surface>
-        ) : upcomingAppo ? (
-          <Surface style={styles.appointmentCard}>
-            <TouchableOpacity
-              activeOpacity={0.9}
-              onPress={() => navigation.navigate('MyAppointments', { initialTab: 'Upcoming' })}
-            >
-              <View style={styles.appoMain}>
-                <View style={styles.patientAvatarBg}>
-                  <User size={18} color={COLORS.white} />
-                </View>
-                <View style={styles.appoInfo}>
-                  <Text style={styles.appoDoctor}>{upcomingAppo.patientName || upcomingAppo.fullName || userData?.fullName || 'Patient'}</Text>
-                  <Text style={styles.patientPhoneText}>
-                    {upcomingAppo.phone || upcomingAppo.patientPhone || userData?.phone
-                      ? `+91 ${(upcomingAppo.phone || upcomingAppo.patientPhone || userData?.phone).replace(/^\+91/, '').replace(/\D/g, '').slice(-10)}`
-                      : 'N/A'
-                    }
-                  </Text>
-                  <View style={styles.appoLoc}>
-                    <MapPin size={10} color="#64748b" />
-                    <Text style={styles.appoLocText} numberOfLines={1}>{upcomingAppo.branchName}</Text>
+        ) : upcomingAppos.length > 0 ? (
+          upcomingAppos.map((appt) => (
+            <Surface key={appt.id} style={[styles.appointmentCard, { marginBottom: 12 }]}>
+              <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => navigation.navigate('MyAppointments', { appointmentId: appt.id, initialTab: 'Upcoming' })}
+              >
+                <View style={styles.appoMain}>
+                  <View style={styles.patientAvatarBg}>
+                    <User size={18} color={COLORS.white} />
+                  </View>
+                  <View style={styles.appoInfo}>
+                    <Text style={styles.appoDoctor}>{appt.patientName || appt.fullName || userData?.fullName || 'Patient'}</Text>
+                    <Text style={styles.patientPhoneText}>
+                      {appt.phone || appt.patientPhone || userData?.phone
+                        ? `+91 ${(appt.phone || appt.patientPhone || userData?.phone).replace(/^\+91/, '').replace(/\D/g, '').slice(-10)}`
+                        : 'N/A'
+                      }
+                    </Text>
+                    <View style={styles.appoLoc}>
+                      <MapPin size={10} color="#64748b" />
+                      <Text style={styles.appoLocText} numberOfLines={1}>{appt.branchName}</Text>
+                    </View>
                   </View>
                 </View>
-              </View>
 
-              <Divider style={styles.appoDivider} />
+                <Divider style={styles.appoDivider} />
 
-              <View style={styles.appoFooter}>
-                <View style={styles.appoDateTimeBox}>
-                  <Calendar size={12} color={COLORS.primary} />
-                  <Text style={styles.dtText}>{upcomingAppo.formattedDate}</Text>
-                  <View style={styles.dtDot} />
-                  <Clock size={12} color={COLORS.primary} />
-                  <Text style={styles.dtText}>{upcomingAppo.timeSlot || '10:00 AM'}</Text>
+                <View style={styles.appoFooter}>
+                  <View style={styles.appoDateTimeBox}>
+                    <Calendar size={12} color={COLORS.primary} />
+                    <Text style={styles.dtText}>{appt.formattedDate}</Text>
+                    <View style={styles.dtDot} />
+                    <Clock size={12} color={COLORS.primary} />
+                    <Text style={styles.dtText}>{appt.timeSlot || '10:00 AM'}</Text>
+                  </View>
+                  <View style={[styles.statusBadge, { backgroundColor: appt.status?.toLowerCase() === 'confirmed' ? '#ecfdf5' : '#fffbeb' }]}>
+                    <View style={[styles.statusDot, { backgroundColor: appt.status?.toLowerCase() === 'confirmed' ? '#10b981' : '#f59e0b' }]} />
+                    <Text style={[styles.statusText, { color: appt.status?.toLowerCase() === 'confirmed' ? '#10b981' : '#f59e0b' }]}>
+                      {appt.status}
+                    </Text>
+                  </View>
                 </View>
-                <View style={[styles.statusBadge, { backgroundColor: upcomingAppo.status?.toLowerCase() === 'confirmed' ? '#ecfdf5' : '#fffbeb' }]}>
-                  <View style={[styles.statusDot, { backgroundColor: upcomingAppo.status?.toLowerCase() === 'confirmed' ? '#10b981' : '#f59e0b' }]} />
-                  <Text style={[styles.statusText, { color: upcomingAppo.status?.toLowerCase() === 'confirmed' ? '#10b981' : '#f59e0b' }]}>
-                    {upcomingAppo.status}
-                  </Text>
+              </TouchableOpacity>
+
+              {/* Reschedule & Cancel buttons directly on Home screen card */}
+              {(appt.status?.toLowerCase() === 'pending' || appt.status?.toLowerCase() === 'confirmed') && (
+                <View style={{ flexDirection: 'row', marginTop: 12, paddingHorizontal: 4, paddingBottom: 4, gap: 8 }}>
+                  <Button
+                    mode="contained"
+                    buttonColor={COLORS.primary}
+                    onPress={() => {
+                      navigation.navigate('SelectDateTime', {
+                        isReschedule: true,
+                        appointmentId: appt.id,
+                        sourceType: appt.sourceType,
+                        patientName: appt.patientName || appt.fullName || userData?.fullName || 'Patient',
+                        branch: { name: appt.branchName, id: appt.branchId },
+                        doctor: { name: appt.doctorName, id: appt.doctorId },
+                        modeOfConsultation: appt.modeOfConsultation || 'In-Clinic'
+                      });
+                    }}
+                    style={{ flex: 1, borderRadius: 10 }}
+                    contentStyle={{ height: 36 }}
+                    labelStyle={{ color: '#ffffff', fontSize: 11, fontWeight: '700' }}
+                  >
+                    Reschedule
+                  </Button>
+                  <Button
+                    mode="contained"
+                    buttonColor="#ef4444"
+                    onPress={() => {
+                      setSelectedAppo(appt);
+                      setShowCancelModal(true);
+                    }}
+                    style={{ flex: 1, borderRadius: 10 }}
+                    contentStyle={{ height: 36 }}
+                    labelStyle={{ color: '#ffffff', fontSize: 11, fontWeight: '700' }}
+                  >
+                    Cancel
+                  </Button>
                 </View>
-              </View>
-            </TouchableOpacity>
-            {upcomingAppo.paymentRequested && upcomingAppo.paymentStatus === 'pending' && (
-              <View style={styles.paymentRequestedContainer}>
-                <View style={styles.paymentTextCol}>
-                  <Text style={styles.paymentReqTitle}>Fee Payment Requested</Text>
-                  <Text style={styles.paymentReqSubtitle}>
-                    {upcomingAppo.paymentMethod === 'split' ? (
-                      `Split payment: ₹${upcomingAppo.requestedAmount} (₹${upcomingAppo.splitCounterAmount} paid via ${upcomingAppo.splitCounterMethod?.toUpperCase()} at counter)`
-                    ) : (
-                      `Reception set consultation fee to ₹${upcomingAppo.requestedAmount}`
-                    )}
-                  </Text>
+              )}
+
+              {appt.paymentRequested && appt.paymentStatus === 'pending' && (
+                <View style={styles.paymentRequestedContainer}>
+                  <View style={styles.paymentTextCol}>
+                    <Text style={styles.paymentReqTitle}>Fee Payment Requested</Text>
+                    <Text style={styles.paymentReqSubtitle}>
+                      {appt.paymentMethod === 'split' ? (
+                        `Split payment: ₹${appt.requestedAmount} (₹${appt.splitCounterAmount} paid via ${appt.splitCounterMethod?.toUpperCase()} at counter)`
+                      ) : (
+                        `Reception set consultation fee to ₹${appt.requestedAmount}`
+                      )}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.paymentPayNowBtn}
+                    onPress={() => handleOpenAppPaySheet(appt)}
+                  >
+                    <Text style={styles.paymentPayNowBtnText}>Pay Now</Text>
+                  </TouchableOpacity>
                 </View>
-                <TouchableOpacity
-                  style={styles.paymentPayNowBtn}
-                  onPress={() => handleOpenAppPaySheet(upcomingAppo)}
-                >
-                  <Text style={styles.paymentPayNowBtnText}>Pay Now</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </Surface>
+              )}
+            </Surface>
+          ))
         ) : (
           <Surface style={styles.noAppointmentCard}>
             <View style={styles.noAppoHeader}>
@@ -1519,7 +1691,41 @@ const HomeScreen = ({ navigation }) => {
           </Surface>
         )}
 
-
+        {/* Follow-up Reminders */}
+        {patientFollowUps.length > 0 && (
+          <View style={{ marginTop: 8 }}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Follow-up Reminders</Text>
+            </View>
+            {patientFollowUps.map(fup => (
+              <Surface key={fup.id} style={[styles.appointmentCard, { marginBottom: 12, borderLeftWidth: 4, borderLeftColor: '#f59e0b', padding: 0, overflow: 'hidden' }]}>
+                <View style={[styles.appoMain, { padding: 16 }]}>
+                  <View style={[styles.patientAvatarBg, { backgroundColor: '#fffbeb' }]}>
+                    <Calendar size={18} color="#f59e0b" />
+                  </View>
+                  <View style={styles.appoInfo}>
+                    <Text style={styles.appoDoctor}>Follow-up for {fup.name || 'Patient'}</Text>
+                    <Text style={[styles.patientPhoneText, { color: '#d97706', fontWeight: '700', marginTop: 2, fontSize: 12 }]}>
+                      Due on {fup.followUpDate}
+                    </Text>
+                    {fup.followUpInterval && fup.followUpInterval !== 'No Follow-up' && (
+                      <View style={[styles.appoLoc, { marginTop: 4 }]}>
+                        <Info size={12} color="#64748b" />
+                        <Text style={styles.appoLocText} numberOfLines={1}>Interval: {fup.followUpInterval}</Text>
+                      </View>
+                    )}
+                  </View>
+                </View>
+                <TouchableOpacity
+                  style={{ backgroundColor: '#fffbeb', padding: 12, alignItems: 'center' }}
+                  onPress={() => navigation.navigate('AppointmentsTab')}
+                >
+                  <Text style={{ color: '#d97706', fontWeight: '700', fontSize: 13 }}>Book Follow-up Appointment</Text>
+                </TouchableOpacity>
+              </Surface>
+            ))}
+          </View>
+        )}
 
         {/* Our Branches */}
         <View style={styles.sectionHeader}>
@@ -1878,9 +2084,9 @@ const HomeScreen = ({ navigation }) => {
                 </View>
                 <Text style={styles.paySuccessTitle}>Payment Verified!</Text>
                 <Text style={styles.paySuccessSub}>
-                  Your consultation fee payment of ₹{paymentSuccessData.amount} for Dr. {apptForPayment?.doctorName} was successful.
+                  Your consultation fee payment of ₹{paymentSuccessData.amount} for {apptForPayment?.doctorName ? (apptForPayment.doctorName.startsWith('Dr.') || apptForPayment.doctorName.startsWith('Dr ') ? apptForPayment.doctorName : `Dr. ${apptForPayment.doctorName}`) : ''} was successful.
                 </Text>
-                
+
                 {paymentSuccessData.points > 0 && (
                   <View style={styles.payRewardTicket}>
                     <View style={styles.payRewardPointsCol}>
@@ -1902,7 +2108,7 @@ const HomeScreen = ({ navigation }) => {
                     </View>
                   </View>
                 )}
-                
+
                 <TouchableOpacity
                   style={[styles.paySuccessDoneBtn, { backgroundColor: COLORS.secondary, marginBottom: 8 }]}
                   onPress={() => handleShareInvoicePDF(apptForPayment, paymentSuccessData)}
@@ -1929,11 +2135,13 @@ const HomeScreen = ({ navigation }) => {
                     <X size={20} color="#64748b" />
                   </TouchableOpacity>
                 </View>
-                
+
                 <View style={styles.paySummaryCard}>
                   <View style={styles.paySummaryRow}>
                     <Text style={styles.paySummaryLabel}>Doctor</Text>
-                    <Text style={styles.paySummaryValue}>Dr. {apptForPayment?.doctorName}</Text>
+                    <Text style={styles.paySummaryValue}>
+                      {apptForPayment?.doctorName ? (apptForPayment.doctorName.startsWith('Dr.') || apptForPayment.doctorName.startsWith('Dr ') ? apptForPayment.doctorName : `Dr. ${apptForPayment.doctorName}`) : ''}
+                    </Text>
                   </View>
                   <View style={styles.paySummaryRow}>
                     <Text style={styles.paySummaryLabel}>Date & Time</Text>
@@ -1945,9 +2153,9 @@ const HomeScreen = ({ navigation }) => {
                     <Text style={styles.paySummaryLabel}>Branch</Text>
                     <Text style={styles.paySummaryValue}>{apptForPayment?.branchName}</Text>
                   </View>
-                  
+
                   <View style={styles.payDivider} />
-                  
+
                   {apptForPayment?.paymentMethod === 'split' ? (
                     <>
                       <View style={styles.paySummaryRow}>
@@ -1971,7 +2179,7 @@ const HomeScreen = ({ navigation }) => {
                     </View>
                   )}
                 </View>
-                
+
                 <TouchableOpacity
                   style={styles.paySubmitBtn}
                   disabled={processingPayment}
@@ -1986,6 +2194,69 @@ const HomeScreen = ({ navigation }) => {
               </View>
             )}
           </View>
+        </View>
+      </Modal>
+
+      {/* Cancellation Confirmation Modal */}
+      <Modal
+        visible={showCancelModal}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => {
+          setShowCancelModal(false);
+          setCancelConfirmed(false);
+        }}
+      >
+        <View style={styles.modalBackdrop}>
+          <Surface style={styles.confirmModalContent}>
+            <View style={styles.confirmHeader}>
+              <AlertCircle size={22} color='#ef4444' style={{ marginRight: 8 }} />
+              <Text style={styles.confirmTitle}>Cancel Appointment</Text>
+            </View>
+            <Text style={styles.confirmBody}>
+              Are you sure you want to cancel your appointment with Dr. {selectedAppo?.doctorName} on {selectedAppo?.formattedDate} at {selectedAppo?.timeSlot}? This action cannot be undone.
+            </Text>
+
+            <TouchableOpacity 
+              style={styles.confirmCheckboxRow} 
+              onPress={() => setCancelConfirmed(!cancelConfirmed)}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.confirmCheckbox, cancelConfirmed && styles.confirmCheckboxChecked]}>
+                {cancelConfirmed && <CheckCircle2 size={12} color="#fff" />}
+              </View>
+              <Text style={styles.confirmCheckboxLabel}>
+                I confirm that I want to cancel this appointment.
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.confirmActions}>
+              <Button 
+                mode="outlined" 
+                onPress={() => {
+                  setShowCancelModal(false);
+                  setCancelConfirmed(false);
+                }}
+                style={styles.confirmCancelBtn}
+                labelStyle={{ color: '#64748b' }}
+              >
+                No, Keep
+              </Button>
+              <Button 
+                mode="contained" 
+                disabled={!cancelConfirmed}
+                onPress={() => {
+                  setShowCancelModal(false);
+                  setCancelConfirmed(false);
+                  handleCancelAppointment(selectedAppo);
+                }}
+                style={[styles.confirmSubmitBtn, { backgroundColor: '#ef4444' }]}
+                labelStyle={{ color: '#fff' }}
+              >
+                Yes, Cancel
+              </Button>
+            </View>
+          </Surface>
         </View>
       </Modal>
     </SafeAreaView>
@@ -3158,6 +3429,70 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#ffffff',
     marginRight: 4,
+  },
+  confirmModalContent: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 24,
+    width: '85%',
+    maxWidth: 340,
+    elevation: 5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    alignSelf: 'center',
+  },
+  confirmHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  confirmTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#1e293b',
+  },
+  confirmBody: {
+    fontSize: 14,
+    color: '#475569',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  confirmCheckboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  confirmCheckbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: '#ef4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  confirmCheckboxChecked: {
+    backgroundColor: '#ef4444',
+  },
+  confirmCheckboxLabel: {
+    fontSize: 13,
+    color: '#475569',
+    fontWeight: '600',
+    flex: 1,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  confirmCancelBtn: {
+    borderRadius: 10,
+  },
+  confirmSubmitBtn: {
+    borderRadius: 10,
   },
 });
 

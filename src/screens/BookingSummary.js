@@ -11,6 +11,16 @@ import RazorpayCheckout from 'react-native-razorpay';
 import { generateRegistrationId } from '../utils/idGenerator';
 import { scheduleBookingSuccessNotification, scheduleAppointmentReminder } from '../utils/notificationHelper';
 
+const normalizeBranchName = (name) => {
+  if (!name) return '';
+  const str = name.toLowerCase().replace(/\s*branch\s*/i, '').replace(/[^a-z0-9]/g, '').trim();
+  if (str.includes('kphb')) return 'kphb';
+  if (str.includes('chnr') || str.includes('chandanagar') || str.includes('chandnagar')) return 'chandnagar';
+  if (str.includes('dsnr') || str.includes('dilsukhnagar') || str.includes('dilshuknagar')) return 'dilsukhnagar';
+  if (str.includes('nallagandla')) return 'nallagandla';
+  return str;
+};
+
 const isSlotBlockedByNoShow = (slotTimeStr, dateString, noShows) => {
   if (!noShows || noShows.length === 0) return false;
   
@@ -69,7 +79,16 @@ const isSlotBlockedByNoShow = (slotTimeStr, dateString, noShows) => {
 };
 
 const BookingSummary = ({ navigation, route }) => {
-  const { branch = {}, doctor = {}, date = '', slot = '' } = route.params || {};
+  const { branch = {}, doctor: routeDoctor = {}, date = '', slot = '' } = route.params || {};
+  const doctor = { ...routeDoctor };
+  if (doctor.name) {
+    let docName = doctor.name;
+    if (!docName.match(/^dr\./i) && !docName.match(/^dr\s/i)) {
+      doctor.name = 'Dr. ' + docName;
+    } else if (docName.match(/^dr\s/i)) {
+      doctor.name = 'Dr. ' + docName.substring(3);
+    }
+  }
   const { user, userData } = useAuth();
   const [symptoms, setSymptoms] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -164,6 +183,45 @@ const BookingSummary = ({ navigation, route }) => {
         bookedAt: serverTimestamp(),
       };
       const newApptRef = await addDoc(collection(db, 'appointments'), appointmentData);
+
+      // Notify all receptionists at this branch about the new booking
+      try {
+        const dateObj = new Date(date);
+        const formattedDateStr = isNaN(dateObj.getTime())
+          ? date
+          : dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        const patientName = userData?.fullName || 'Patient';
+
+        const qRec = query(collection(db, 'users'), where('role', '==', 'receptionist'));
+        const snapRec = await getDocs(qRec);
+        const targetBranchNorm = normalizeBranchName(branch.name);
+
+        snapRec.forEach(async (docSnap) => {
+          const receptionist = docSnap.data();
+          const repBranchIdNorm = normalizeBranchName(receptionist.branchId);
+          const repBranchNameNorm = normalizeBranchName(receptionist.branchName);
+
+          if (repBranchIdNorm === targetBranchNorm || repBranchNameNorm === targetBranchNorm) {
+            await addDoc(collection(db, 'notifications'), {
+              userId: receptionist.uid || docSnap.id,
+              title: '🎉 New Appointment Booked',
+              body: `${patientName} booked an appointment for ${formattedDateStr} at ${slot}.`,
+              type: 'new_booking_alert',
+              isRead: false,
+              createdAt: serverTimestamp(),
+              metadata: {
+                appointmentId: newApptRef.id,
+                patientName,
+                date: formattedDateStr,
+                timeSlot: slot,
+                branchName: branch.name
+              }
+            });
+          }
+        });
+      } catch (notifRecErr) {
+        console.warn("Error notifying receptionists of new booking:", notifRecErr);
+      }
 
       // Trigger high-fidelity local push notifications!
       try {

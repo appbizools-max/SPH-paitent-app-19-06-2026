@@ -33,6 +33,8 @@ const MyAppointments = ({ navigation, route }) => {
   const [apptForPayment, setApptForPayment] = useState(null);
   const [processingPayment, setProcessingPayment] = useState(false);
   const [paymentSuccessData, setPaymentSuccessData] = useState(null);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelConfirmed, setCancelConfirmed] = useState(false);
 
   const generateReceiptHtml = (appt, payData) => {
     const isSplit = appt.paymentMethod === 'split';
@@ -170,15 +172,15 @@ const MyAppointments = ({ navigation, route }) => {
 <body>
   <div class="receipt-container">
     <div class="header">
-      <div>
-        <div class="clinic-logo-text">SPIRITUAL</div>
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <img src="data:image/png;base64,${APP_ICON_BASE64}" style="height: 50px; width: auto; border-radius: 6px;" />
+        <div class="clinic-logo-text" style="font-size: 20px;">SPIRITUAL HOMEOPATHY</div>
+      </div>
+      <div style="text-align: right;">
         <div class="clinic-tagline">WWW.SPIRITUALHOMEO.COM</div>
       </div>
-      <div>
-        <img src="data:image/png;base64,${APP_ICON_BASE64}" style="height: 44px; width: 44px; border-radius: 6px;" />
-      </div>
     </div>
-    <div class="receipt-title">Consultation Payment Receipt</div>
+    <div class="receipt-title">Payment Receipt</div>
     
     <div class="meta-section">
       <div class="meta-col">
@@ -910,6 +912,79 @@ const MyAppointments = ({ navigation, route }) => {
     }
   };
 
+  const normalizeBranchName = (name) => {
+    if (!name) return '';
+    const str = name.toLowerCase().replace(/\s*branch\s*/i, '').replace(/[^a-z0-9]/g, '').trim();
+    if (str.includes('kphb')) return 'kphb';
+    if (str.includes('chnr') || str.includes('chandanagar') || str.includes('chandnagar')) return 'chandnagar';
+    if (str.includes('dsnr') || str.includes('dilsukhnagar') || str.includes('dilshuknagar')) return 'dilshuknagar';
+    if (str.includes('nallagandla')) return 'nallagandla';
+    return str;
+  };
+
+  const handleCancelAppointment = async (appt) => {
+    try {
+      setProcessingPayment(true);
+      
+      const collectionName = appt.sourceType === 'online' ? 'appointments' : 'patients';
+      
+      // 1. Update the appointment status to 'cancelled' in Firestore
+      await updateDoc(doc(db, collectionName, appt.id), {
+        status: 'cancelled',
+        updatedAt: serverTimestamp()
+      });
+
+      // 2. Notify receptionists of that branch
+      try {
+        const qRec = query(collection(db, 'users'), where('role', '==', 'receptionist'));
+        const snapRec = await getDocs(qRec);
+        const targetBranchNorm = normalizeBranchName(appt.branchName);
+        const patientName = appt.patientName || appt.fullName || userData?.fullName || 'Patient';
+
+        // Parse date for formatted notification display
+        const dateObj = new Date(appt.date);
+        const formattedDateStr = isNaN(dateObj.getTime())
+          ? appt.date || ''
+          : dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+        snapRec.forEach(async (docSnap) => {
+          const receptionist = docSnap.data();
+          const repBranchIdNorm = normalizeBranchName(receptionist.branchId);
+          const repBranchNameNorm = normalizeBranchName(receptionist.branchName);
+
+          if (repBranchIdNorm === targetBranchNorm || repBranchNameNorm === targetBranchNorm) {
+            await addDoc(collection(db, 'notifications'), {
+              userId: receptionist.uid || docSnap.id,
+              title: '❌ Appointment Cancelled',
+              body: `${patientName} cancelled their appointment for ${formattedDateStr} at ${appt.timeSlot}.`,
+              type: 'booking_cancelled_alert',
+              isRead: false,
+              createdAt: serverTimestamp(),
+              metadata: {
+                appointmentId: appt.id,
+                patientName,
+                date: formattedDateStr,
+                timeSlot: appt.timeSlot,
+                branchName: appt.branchName
+              }
+            });
+          }
+        });
+      } catch (notifRecErr) {
+        console.warn("Error notifying receptionists of booking cancellation:", notifRecErr);
+      }
+
+      Alert.alert("Success", "Appointment cancelled successfully.");
+      setSelectedAppo(null);
+      fetchAppointments();
+    } catch (err) {
+      console.error("Error cancelling appointment:", err);
+      Alert.alert("Error", "Could not cancel appointment. Please try again.");
+    } finally {
+      setProcessingPayment(false);
+    }
+  };
+
   const handleOpenDetails = async (appo) => {
     setSelectedAppo(appo);
     setPrescLoading(true);
@@ -1040,6 +1115,45 @@ const MyAppointments = ({ navigation, route }) => {
             </TouchableOpacity>
           </View>
 
+          {/* Reschedule & Cancel buttons — only on pending/confirmed appointments */}
+          {(item.status === 'pending' || item.status === 'confirmed') && (
+            <View style={{ flexDirection: 'row', marginTop: 12, paddingHorizontal: 4, paddingBottom: 4, gap: 8 }}>
+              <Button
+                mode="contained"
+                buttonColor={COLORS.primary}
+                onPress={() => {
+                  navigation.navigate('SelectDateTime', {
+                    isReschedule: true,
+                    appointmentId: item.id,
+                    sourceType: item.sourceType,
+                    patientName: item.patientName || item.fullName || userData?.fullName || 'Patient',
+                    branch: { name: item.branchName, id: item.branchId },
+                    doctor: { name: item.doctorName, id: item.doctorId },
+                    modeOfConsultation: item.modeOfConsultation || 'In-Clinic'
+                  });
+                }}
+                style={{ flex: 1, borderRadius: 10 }}
+                contentStyle={{ height: 36 }}
+                labelStyle={{ color: '#ffffff', fontSize: 11, fontWeight: '700' }}
+              >
+                Reschedule
+              </Button>
+              <Button
+                mode="contained"
+                buttonColor="#ef4444"
+                onPress={() => {
+                  setSelectedAppo(item);
+                  setShowCancelModal(true);
+                }}
+                style={{ flex: 1, borderRadius: 10 }}
+                contentStyle={{ height: 36 }}
+                labelStyle={{ color: '#ffffff', fontSize: 11, fontWeight: '700' }}
+              >
+                Cancel
+              </Button>
+            </View>
+          )}
+
           {/* Medicine Form request / view buttons — only on completed appointments */}
           {item.status === 'completed' && (
             <View style={{ flexDirection: 'row', marginTop: 8, gap: 8 }}>
@@ -1080,6 +1194,19 @@ const MyAppointments = ({ navigation, route }) => {
                   }
                 </Text>
               </TouchableOpacity>
+            </View>
+          )}
+
+          {/* Follow-up Info — show on completed/done appointments that have a follow-up set */}
+          {item.status === 'completed' && item.followUpDate && item.followUpInterval && item.followUpInterval !== 'No Follow-up' && (
+            <View style={{ marginTop: 8, backgroundColor: '#fffbeb', padding: 10, borderRadius: 10, borderWidth: 1, borderColor: '#fde68a', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <CalendarIcon size={16} color="#d97706" />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#92400e' }}>Follow-up Scheduled</Text>
+                <Text style={{ fontSize: 11, color: '#b45309', marginTop: 2 }}>
+                  Date: {item.followUpDate}  •  Interval: {item.followUpInterval}
+                </Text>
+              </View>
             </View>
           )}
           {item.paymentRequested && item.paymentStatus === 'pending' && (
@@ -1213,7 +1340,9 @@ const MyAppointments = ({ navigation, route }) => {
                       source={{ uri: selectedAppo.doctorImage || 'https://images.unsplash.com/photo-1559839734-2b71f153678e?auto=format&fit=crop&q=80&w=150' }}
                     />
                     <View style={styles.modalDocDetails}>
-                      <Text style={styles.modalDocName}>Dr. {selectedAppo.doctorName}</Text>
+                      <Text style={styles.modalDocName}>
+                        {selectedAppo.doctorName ? (selectedAppo.doctorName.startsWith('Dr.') || selectedAppo.doctorName.startsWith('Dr ') ? selectedAppo.doctorName : `Dr. ${selectedAppo.doctorName}`) : ''}
+                      </Text>
                       <Text style={styles.modalDocSpec}>{selectedAppo.specialty || 'Homeopathy Specialist'}</Text>
                       <View style={[styles.statusBadge, { backgroundColor: getStatusStyle(selectedAppo.status).bg, marginTop: 6, alignSelf: 'flex-start' }]}>
                         <View style={[styles.statusDot, { backgroundColor: getStatusStyle(selectedAppo.status).dot }]} />
@@ -1362,17 +1491,114 @@ const MyAppointments = ({ navigation, route }) => {
 
                 {/* Modal Footer */}
                 <View style={styles.modalActionBar}>
+                  {selectedAppo && (selectedAppo.status === 'pending' || selectedAppo.status === 'confirmed') ? (
+                    <View style={{ flexDirection: 'row', gap: 8, flex: 1, marginRight: 8 }}>
+                      <Button
+                        mode="outlined"
+                        onPress={() => {
+                          const apptToReschedule = selectedAppo;
+                          setSelectedAppo(null);
+                          navigation.navigate('SelectDateTime', {
+                            isReschedule: true,
+                            appointmentId: apptToReschedule.id,
+                            sourceType: apptToReschedule.sourceType,
+                            patientName: apptToReschedule.patientName || apptToReschedule.fullName || userData?.fullName || 'Patient',
+                            branch: { name: apptToReschedule.branchName, id: apptToReschedule.branchId },
+                            doctor: { name: apptToReschedule.doctorName, id: apptToReschedule.doctorId },
+                            modeOfConsultation: apptToReschedule.modeOfConsultation || 'In-Clinic'
+                          });
+                        }}
+                        style={{ flex: 1, borderRadius: 12, borderColor: COLORS.primary }}
+                        labelStyle={{ color: COLORS.primary }}
+                      >
+                        Reschedule
+                      </Button>
+                      <Button
+                        mode="outlined"
+                        onPress={() => {
+                          setShowCancelModal(true);
+                        }}
+                        style={{ flex: 1, borderRadius: 12, borderColor: '#ef4444' }}
+                        labelStyle={{ color: '#ef4444' }}
+                      >
+                        Cancel
+                      </Button>
+                    </View>
+                  ) : null}
                   <Button
                     mode="contained"
                     onPress={() => setSelectedAppo(null)}
                     buttonColor={COLORS.secondary}
-                    style={{ borderRadius: 12 }}
+                    style={{ borderRadius: 12, minWidth: 80 }}
                   >
                     Done
                   </Button>
                 </View>
               </View>
             )}
+          </Surface>
+        </View>
+      </Modal>
+
+      {/* Cancellation Confirmation Modal */}
+      <Modal
+        visible={showCancelModal}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => {
+          setShowCancelModal(false);
+          setCancelConfirmed(false);
+        }}
+      >
+        <View style={styles.modalBackdrop}>
+          <Surface style={styles.confirmModalContent}>
+            <View style={styles.confirmHeader}>
+              <AlertCircle size={22} color='#ef4444' style={{ marginRight: 8 }} />
+              <Text style={styles.confirmTitle}>Cancel Appointment</Text>
+            </View>
+            <Text style={styles.confirmBody}>
+              Are you sure you want to cancel your appointment with Dr. {selectedAppo?.doctorName} on {selectedAppo?.formattedDate} at {selectedAppo?.timeSlot}? This action cannot be undone.
+            </Text>
+
+            <TouchableOpacity 
+              style={styles.confirmCheckboxRow} 
+              onPress={() => setCancelConfirmed(!cancelConfirmed)}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.confirmCheckbox, cancelConfirmed && styles.confirmCheckboxChecked]}>
+                {cancelConfirmed && <CheckCircle2 size={12} color="#fff" />}
+              </View>
+              <Text style={styles.confirmCheckboxLabel}>
+                I confirm that I want to cancel this appointment.
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.confirmActions}>
+              <Button 
+                mode="outlined" 
+                onPress={() => {
+                  setShowCancelModal(false);
+                  setCancelConfirmed(false);
+                }}
+                style={styles.confirmCancelBtn}
+                labelStyle={{ color: '#64748b' }}
+              >
+                No, Keep
+              </Button>
+              <Button 
+                mode="contained" 
+                disabled={!cancelConfirmed}
+                onPress={() => {
+                  setShowCancelModal(false);
+                  setCancelConfirmed(false);
+                  handleCancelAppointment(selectedAppo);
+                }}
+                style={[styles.confirmSubmitBtn, { backgroundColor: '#ef4444' }]}
+                labelStyle={{ color: '#fff' }}
+              >
+                Yes, Cancel
+              </Button>
+            </View>
           </Surface>
         </View>
       </Modal>
@@ -1423,7 +1649,7 @@ const MyAppointments = ({ navigation, route }) => {
                 </View>
                 <Text style={styles.paySuccessTitle}>Payment Verified!</Text>
                 <Text style={styles.paySuccessSub}>
-                  Your consultation fee payment of ₹{paymentSuccessData.amount} for Dr. {apptForPayment?.doctorName} was successful.
+                  Your consultation fee payment of ₹{paymentSuccessData.amount} for {apptForPayment?.doctorName ? (apptForPayment.doctorName.startsWith('Dr.') || apptForPayment.doctorName.startsWith('Dr ') ? apptForPayment.doctorName : `Dr. ${apptForPayment.doctorName}`) : ''} was successful.
                 </Text>
                 
                 {paymentSuccessData.points > 0 && (
@@ -1478,7 +1704,9 @@ const MyAppointments = ({ navigation, route }) => {
                 <View style={styles.paySummaryCard}>
                   <View style={styles.paySummaryRow}>
                     <Text style={styles.paySummaryLabel}>Doctor</Text>
-                    <Text style={styles.paySummaryValue}>Dr. {apptForPayment?.doctorName}</Text>
+                    <Text style={styles.paySummaryValue}>
+                      {apptForPayment?.doctorName ? (apptForPayment.doctorName.startsWith('Dr.') || apptForPayment.doctorName.startsWith('Dr ') ? apptForPayment.doctorName : `Dr. ${apptForPayment.doctorName}`) : ''}
+                    </Text>
                   </View>
                   <View style={styles.paySummaryRow}>
                     <Text style={styles.paySummaryLabel}>Date & Time</Text>
@@ -1866,6 +2094,70 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  confirmModalContent: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 24,
+    width: '85%',
+    maxWidth: 340,
+    elevation: 5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    alignSelf: 'center',
+  },
+  confirmHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  confirmTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#1e293b',
+  },
+  confirmBody: {
+    fontSize: 14,
+    color: '#475569',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  confirmCheckboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  confirmCheckbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: '#ef4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  confirmCheckboxChecked: {
+    backgroundColor: '#ef4444',
+  },
+  confirmCheckboxLabel: {
+    fontSize: 13,
+    color: '#475569',
+    fontWeight: '600',
+    flex: 1,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  confirmCancelBtn: {
+    borderRadius: 10,
+  },
+  confirmSubmitBtn: {
+    borderRadius: 10,
   },
 });
 
